@@ -7,7 +7,9 @@ Giữ cho cùng một nội dung tài liệu nằm ở nhiều nơi (Markdown v�
 Cài CLI một lần cho cả máy, sau đó bật cho từng dự án (giống `codegraph init`):
 
 ```sh
-npm install -g github:vovantaibka/doc-sync   # npm tự build khi cài (script "prepare")
+git clone https://github.com/vovantaibka/doc-sync.git && cd doc-sync
+npm install && npm pack           # build và đóng gói -> docsync-0.1.0.tgz
+npm install -g ./docsync-0.1.0.tgz
 
 cd <dự án>
 docsync init --hook --agents      # thêm --trust strict|balanced|auto nếu cần
@@ -17,7 +19,7 @@ docsync init --hook --agents      # thêm --trust strict|balanced|auto nếu c�
 
 Giống codegraph, mọi lệnh đều chạy được từ thư mục con: docsync tìm thư mục gần nhất phía trên có `.docsync/`, nếu không có thì dùng thư mục gốc của git.
 
-Nếu muốn cả team và CI dùng cùng một phiên bản, cài vào từng dự án bằng `npm install -D github:vovantaibka/doc-sync#<tag hoặc commit>` rồi gọi `npx docsync`. Khi cài từ bản mã nguồn trên máy, chạy `npm pack` rồi `npm install -g ./docsync-0.1.0.tgz`. Hook tự dùng bản cài global nếu có, nếu không thì gọi `npx`.
+Nếu muốn cả team và CI dùng cùng một phiên bản, cài tarball vào từng dự án bằng `npm install -D <đường dẫn tới docsync-x.y.z.tgz>` rồi gọi `npx docsync`. Chưa hỗ trợ `npm install github:vovantaibka/doc-sync`: repo không chứa bản build `dist/`, và npm 11 không build được git dependency này. Hook tự dùng bản cài global nếu có, nếu không thì gọi `npx`.
 
 Gỡ cài đặt: `npm uninstall -g docsync`, và trong từng dự án chạy `docsync hook uninstall`.
 
