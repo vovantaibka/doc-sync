@@ -2,7 +2,7 @@ import { strict as assert } from 'node:assert';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 import { isClean, type Report } from '../src/analyze.js';
 import { approveRewriter, isRewriterApproved, revokeRewriter } from '../src/approval.js';
@@ -248,5 +248,25 @@ describe('git hook', () => {
     const blocked = runHook(root);
     assert.equal(blocked.clean, false);
     assert.match(read(root, 'README.md'), /22/);
+  });
+
+  it('runs from a real "git commit" even when PATH has only git on it (GUI clients)', () => {
+    const exe = process.platform === 'win32' ? 'git.exe' : 'git';
+    const gitDir = (process.env.PATH ?? '').split(delimiter).find((d) => d && existsSync(join(d, exe)));
+    assert.ok(gitDir, 'git must be on PATH for this test');
+    const root = project({ 'docs/a.md': SRC('20'), 'README.md': COPY('18') });
+    // Git for Windows runs hooks with its own sh; GUI clients have that on PATH, but no node.
+    const shDir = process.platform === 'win32' ? join(gitDir!, '..', '..', 'usr', 'bin') : undefined;
+    const path = shDir && existsSync(join(shDir, 'sh.exe')) ? `${gitDir}${delimiter}${shDir}` : gitDir!;
+    const env = { ...process.env, PATH: path, Path: path };
+    const git = (...a: string[]) => execFileSync('git', a, { cwd: root, encoding: 'utf8', env, stdio: 'pipe' });
+    git('init', '-q');
+    git('config', 'user.email', 't@example.com');
+    git('config', 'user.name', 't');
+    installHook(root);
+    git('add', '-A');
+    git('commit', '-qm', 'first'); // the hook syncs README.md and stages it
+    assert.match(read(root, 'README.md'), /Node\.js 20/);
+    assert.match(git('show', 'HEAD:README.md'), /Node\.js 20/);
   });
 });

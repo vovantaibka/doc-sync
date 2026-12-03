@@ -256,7 +256,9 @@ function matcher(spec?: string): (b: Block) => boolean {
   const m = /^(.*)#(\d+)$/.exec(spec);
   const file = (m ? m[1] : spec).replace(/\\/g, '/').replace(/^\.\//, '');
   const index = m ? Number(m[2]) : undefined;
-  return (b) => b.file === file && (index === undefined || b.index === index);
+  // Windows and macOS file systems ignore case, so "readme.md" names README.md there.
+  const fold = process.platform === 'win32' || process.platform === 'darwin' ? (s: string) => s.toLowerCase() : (s: string) => s;
+  return (b) => fold(b.file) === fold(file) && (index === undefined || b.index === index);
 }
 
 function findUnit(report: Report, unit: string): UnitReport {

@@ -4,13 +4,74 @@ Giữ cho cùng một nội dung tài liệu nằm ở nhiều nơi (Markdown v�
 
 ## Cài đặt
 
-Cần Node.js 20 trở lên. Cài CLI một lần cho cả máy, sau đó bật cho từng dự án (giống `codegraph init`):
+docsync chạy trên Windows, Ubuntu (và các bản Linux khác) và macOS. Cần **Node.js 20 trở lên** và **Git**. Cài CLI một lần cho cả máy, rồi bật cho từng dự án (giống `codegraph init`). Kiểm tra phiên bản đang có bằng `node --version` và `git --version`.
+
+### Windows
+
+1. Cài Node.js LTS và Git (bỏ qua nếu đã có), rồi **mở lại** PowerShell để PATH được cập nhật:
+
+   ```powershell
+   winget install OpenJS.NodeJS.LTS
+   winget install Git.Git
+   ```
+
+   Hoặc tải bộ cài từ [nodejs.org](https://nodejs.org) và [git-scm.com](https://git-scm.com/download/win). Git for Windows có sẵn `sh`, là thứ git dùng để chạy pre-commit hook.
+
+2. Build và cài docsync. Windows PowerShell 5.1 không hiểu `&&`, nên chạy từng dòng một:
+
+   ```powershell
+   git clone https://github.com/vovantaibka/doc-sync.git
+   cd doc-sync
+   npm install
+   npm pack
+   npm install -g .\docsync-0.1.0.tgz
+   ```
+
+3. Kiểm tra bằng `docsync help`. Nếu PowerShell báo *running scripts is disabled on this system*, cho phép script cục bộ cho riêng tài khoản của bạn, hoặc gọi `docsync.cmd` thay cho `docsync`:
+
+   ```powershell
+   Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+   ```
+
+### Ubuntu / Debian
+
+Node trong kho `apt` của Ubuntu thường quá cũ (22.04 có Node 12, 24.04 có Node 18). Cách nên dùng là [nvm](https://github.com/nvm-sh/nvm): cài vào thư mục nhà, nên `npm install -g` không cần `sudo`. Số phiên bản nvm mới nhất có trên trang của nvm.
 
 ```sh
-git clone https://github.com/vovantaibka/doc-sync.git && cd doc-sync
-npm install && npm pack           # build và đóng gói -> docsync-0.1.0.tgz
-npm install -g ./docsync-0.1.0.tgz
+sudo apt update && sudo apt install -y git curl
+curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.3/install.sh | bash
+source ~/.bashrc
+nvm install --lts
 
+git clone https://github.com/vovantaibka/doc-sync.git && cd doc-sync
+npm install && npm pack
+npm install -g ./docsync-0.1.0.tgz
+docsync help
+```
+
+Nếu bạn dùng Node cài bằng `apt` hoặc NodeSource và `npm install -g` báo `EACCES`, đừng dùng `sudo npm`. Hãy chuyển thư mục global về thư mục nhà:
+
+```sh
+npm config set prefix ~/.npm-global
+echo 'export PATH="$HOME/.npm-global/bin:$PATH"' >> ~/.bashrc && source ~/.bashrc
+```
+
+### macOS
+
+Dùng [Homebrew](https://brew.sh) (hoặc nvm như trên Ubuntu). Git cũng có sẵn khi cài Xcode Command Line Tools (`xcode-select --install`).
+
+```sh
+brew install node git
+
+git clone https://github.com/vovantaibka/doc-sync.git && cd doc-sync
+npm install && npm pack
+npm install -g ./docsync-0.1.0.tgz
+docsync help
+```
+
+### Bật cho một dự án (mọi nền tảng)
+
+```sh
 cd <dự án>
 docsync init --hook --agents      # thêm --trust strict|balanced|auto nếu cần
 ```
@@ -21,7 +82,18 @@ Giống codegraph, mọi lệnh đều chạy được từ thư mục con: docs
 
 Nếu muốn cả team và CI dùng cùng một phiên bản, cài tarball vào từng dự án bằng `npm install -D <đường dẫn tới docsync-x.y.z.tgz>` rồi gọi `npx docsync`. Chưa hỗ trợ `npm install github:vovantaibka/doc-sync`: repo không chứa bản build `dist/`, và npm 11 không build được git dependency này. Hook tự dùng bản cài global nếu có, nếu không thì gọi `npx`.
 
-Gỡ cài đặt: `npm uninstall -g docsync`, và trong từng dự án chạy `docsync hook uninstall`.
+Cập nhật lên bản mới: vào thư mục `doc-sync`, chạy `git pull`, rồi lặp lại `npm install`, `npm pack` và `npm install -g` như trên. Sau đó chạy `docsync hook install --force` trong từng dự án đã bật hook.
+
+Gỡ cài đặt (mọi nền tảng): `npm uninstall -g docsync`, và trong từng dự án chạy `docsync hook uninstall`.
+
+### Khác biệt giữa các nền tảng
+
+- **Git hook** luôn chạy bằng `sh`, kể cả trên Windows (dùng `sh` của Git for Windows). Các git client có giao diện (GitHub Desktop, Sourcetree, git trong VS Code) thường chạy hook với PATH ngắn, không có `node` hay `docsync`. Vì vậy hook nhớ sẵn đường dẫn tới `node` và docsync lúc bạn chạy `docsync hook install`. Nếu sau đó bạn đổi phiên bản Node (ví dụ bằng nvm) hoặc chuyển chỗ cài docsync, hãy chạy lại `docsync hook install --force`.
+- **Rewriter** chạy qua shell của hệ điều hành: `cmd.exe` trên Windows, `/bin/sh` trên Linux và macOS. Để một config dùng được cho cả team, hãy viết lệnh dạng `node scripts/rewrite.mjs` (chạy giống nhau ở mọi nơi), đừng dùng cú pháp riêng của một shell.
+- **`docsync graph --open`** mở file bằng `explorer.exe` trên Windows, `open` trên macOS và `xdg-open` trên Linux. Trên máy chủ không có giao diện hoặc trong WSL, nếu lệnh mở không chạy được thì docsync in ra đường dẫn để bạn tự mở.
+- **Tên file trong `accept` và `promote`** không phân biệt hoa thường trên Windows và macOS (`readme.md` khớp với `README.md`), nhưng có phân biệt trên Linux.
+- **Xuống dòng**: docsync giữ nguyên kiểu xuống dòng sẵn có của từng file (CRLF hoặc LF).
+- `docsync watch` cần Node 20+ trên Linux, vì theo dõi thư mục con chỉ có từ phiên bản đó.
 
 ## Đánh dấu nội dung
 
@@ -136,3 +208,5 @@ docsync list
 npm install
 npm test
 ```
+
+Trên Windows, `npm test` cần Node 22 trở lên, vì `cmd.exe` không tự mở rộng `*.test.js` mà phải để Node làm việc đó. CI ([.github/workflows/test.yml](.github/workflows/test.yml)) chạy test trên Ubuntu (Node 20, 22), Windows và macOS (Node 22).

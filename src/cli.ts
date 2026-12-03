@@ -144,10 +144,15 @@ function printSync(res: SyncResult, dryRun: boolean): void {
   if (res.pending.length && !dryRun) console.log('Strict units: review the plan above, then run "docsync sync --yes".');
 }
 
+/**
+ * Open a file with the default app. No shell is involved (on Windows, going through
+ * "cmd /c start" would let characters like & in the path run as commands).
+ */
 function openFile(path: string): void {
-  const [cmd, args] =
-    process.platform === 'win32' ? ['cmd', ['/c', 'start', '""', path]] : process.platform === 'darwin' ? ['open', [path]] : ['xdg-open', [path]];
-  spawn(cmd, args as string[], { detached: true, stdio: 'ignore' }).unref();
+  const cmd = process.platform === 'win32' ? 'explorer.exe' : process.platform === 'darwin' ? 'open' : 'xdg-open';
+  const child = spawn(cmd, [path], { detached: true, stdio: 'ignore' });
+  child.on('error', () => console.error(`could not run ${cmd}; open ${path} in a browser yourself`));
+  child.unref();
 }
 
 function main(argv: string[]): number | 'keep-alive' {
