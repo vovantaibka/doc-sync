@@ -1,0 +1,64 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+
+/**
+ * How much docsync may do on its own.
+ * - strict:   never writes without an explicit `--yes`; prints the plan instead.
+ * - balanced: rewrites stale exact copies; everything else needs a person.
+ * - auto:     resolves everything it can: promotes edited copies, lets the source win
+ *             conflicts, and rewrites derived copies through the configured rewriter.
+ */
+export type Trust = 'strict' | 'balanced' | 'auto';
+export const TRUST_LEVELS: readonly Trust[] = ['strict', 'balanced', 'auto'];
+
+export interface RewriterConfig {
+  /** Shell command. Receives a JSON request on stdin, prints the new copy text on stdout. */
+  command: string;
+  timeoutMs?: number;
+}
+
+export interface Config {
+  trust: Trust;
+  /** Per-unit trust overrides. */
+  units?: Record<string, { trust?: Trust }>;
+  rewriter?: RewriterConfig;
+}
+
+export const CONFIG_PATH = '.docsync/config.json';
+
+export function isTrust(v: unknown): v is Trust {
+  return typeof v === 'string' && (TRUST_LEVELS as readonly string[]).includes(v);
+}
+
+export function readConfig(root: string): Config {
+  const p = join(root, CONFIG_PATH);
+  if (!existsSync(p)) return { trust: 'balanced' };
+  const raw = JSON.parse(readFileSync(p, 'utf8')) as Partial<Config>;
+  const trust = raw.trust ?? 'balanced';
+  if (!isTrust(trust)) throw new Error(`${CONFIG_PATH}: trust must be one of ${TRUST_LEVELS.join(', ')}`);
+  for (const [id, u] of Object.entries(raw.units ?? {})) {
+    if (u.trust !== undefined && !isTrust(u.trust)) throw new Error(`${CONFIG_PATH}: units.${id}.trust is invalid`);
+  }
+  if (raw.rewriter && typeof raw.rewriter.command !== 'string') {
+    throw new Error(`${CONFIG_PATH}: rewriter.command must be a string`);
+  }
+  return { trust, units: raw.units, rewriter: raw.rewriter };
+}
+
+export function writeConfig(root: string, config: Config): void {
+  const p = join(root, CONFIG_PATH);
+  mkdirSync(dirname(p), { recursive: true });
+  writeFileSync(p, JSON.stringify(config, null, 2) + '\n');
+}
+
+const RANK: Record<Trust, number> = { strict: 0, balanced: 1, auto: 2 };
+
+/**
+ * Effective trust of a unit: source marker, then config.units, then config.trust.
+ * A --trust flag can only make it stricter, so a run from the command line or CI
+ * never gets more freedom than the team configured.
+ */
+export function unitTrust(config: Config, unit: string, markerTrust: Trust | undefined, cliTrust?: Trust): Trust {
+  const base = markerTrust ?? config.units?.[unit]?.trust ?? config.trust;
+  return cliTrust !== undefined && RANK[cliTrust] < RANK[base] ? cliTrust : base;
+}

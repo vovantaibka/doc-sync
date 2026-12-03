@@ -1,0 +1,295 @@
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { analyze, keyOf, type OccReport, type Report, type UnitReport } from './analyze.js';
+import { readConfig, type Config, type Trust } from './config.js';
+import { appendHistory, type HistoryAction } from './history.js';
+import { readLock, writeLock, type OccRecord, type UnitRecord } from './lock.js';
+import { render, type Block } from './parse.js';
+import { runRewriter } from './rewriter.js';
+import { scan } from './scan.js';
+import { hash } from './util.js';
+
+export function check(root: string, cliTrust?: Trust): Report {
+  const { blocks, errors } = scan(root);
+  return analyze(blocks, errors, readLock(root), readConfig(root), cliTrust);
+}
+
+interface Edit {
+  block: Block;
+  content: string;
+}
+
+/** Replace the lines between each block's markers. Edits are applied bottom-up per file. */
+function applyEdits(root: string, edits: Edit[]): string[] {
+  const byFile = new Map<string, Edit[]>();
+  for (const e of edits) byFile.set(e.block.file, [...(byFile.get(e.block.file) ?? []), e]);
+  for (const [file, list] of byFile) {
+    const path = join(root, file);
+    const text = readFileSync(path, 'utf8');
+    const eol = text.includes('\r\n') ? '\r\n' : '\n';
+    const lines = text.replace(/\r\n/g, '\n').split('\n');
+    for (const e of list.sort((a, b) => b.block.startLine - a.block.startLine)) {
+      const { startLine, endLine } = e.block;
+      lines.splice(startLine, endLine - startLine - 1, ...render(e.content, e.block));
+    }
+    writeFileSync(path, lines.join(eol));
+  }
+  return [...byFile.keys()];
+}
+
+export interface SyncOptions {
+  dryRun?: boolean;
+  /** Overwrite exact copies that diverged or conflict (non-auto units). */
+  force?: boolean;
+  /** Approve writes for strict units. */
+  yes?: boolean;
+  /** Trust level from the command line (cannot loosen a unit pinned in a marker or config.units). */
+  trust?: Trust;
+}
+
+export interface Action {
+  kind: Exclude<HistoryAction, 'promote' | 'accept'>;
+  unit: string;
+  trust: Trust;
+  block: Block;
+  before: string;
+  /** New content; undefined for a rewrite that has not run yet (dry run / strict plan). */
+  after?: string;
+}
+
+export interface Attention {
+  occ: OccReport;
+  reason: string;
+}
+
+export interface SyncResult {
+  report: Report;
+  applied: Action[];
+  /** Planned but not written: strict units without --yes, or --dry-run. */
+  pending: Action[];
+  needsAttention: Attention[];
+  prunedOrphans: number;
+  changedFiles: string[];
+}
+
+interface UnitPlan {
+  target: string;
+  actions: Action[];
+  attention: Attention[];
+  records: Record<string, OccRecord>;
+}
+
+/** Decide what should happen to every copy of a unit, according to its trust level. */
+function planUnit(u: UnitReport, config: Config, lockRec: UnitRecord | undefined, opts: SyncOptions): UnitPlan {
+  const source = u.source!;
+  const T = u.trust;
+  const S = u.sourceHash!;
+  const sourceChanged = lockRec ? lockRec.sourceHash !== S : false;
+  const old = lockRec?.occurrences ?? {};
+  const actions: Action[] = [];
+  const attention: Attention[] = [];
+  const records: Record<string, OccRecord> = {};
+  const act = (kind: Action['kind'], block: Block, before: string, after?: string) =>
+    actions.push({ kind, unit: u.unit, trust: T, block, before, after });
+
+  // auto: a copy edited while the source stayed the same is taken as the new truth.
+  let target = source.content;
+  const diverged = u.occurrences.filter((o) => o.block.mode === 'exact' && o.status === 'diverged');
+  let splitBrain = false;
+  if (T === 'auto' && !sourceChanged && diverged.length) {
+    const versions = new Set(diverged.map((o) => o.block.content));
+    if (versions.size === 1) {
+      target = diverged[0].block.content;
+      act('auto-promote', source, source.content, target);
+    } else {
+      splitBrain = true;
+    }
+  }
+  const targetHash = hash(target);
+  const targetMoved = target !== source.content;
+
+  for (const o of u.occurrences) {
+    const b = o.block;
+    const H = hash(b.content);
+    const keep = (reason: string) => {
+      attention.push({ occ: o, reason });
+      if (old[o.key]) records[o.key] = old[o.key];
+    };
+
+    if (b.mode === 'exact') {
+      if (H === targetHash) {
+        records[o.key] = { hash: H, syncedWith: targetHash };
+      } else if (o.status === 'stale' || o.status === 'untracked' || (o.status === 'ok' && targetMoved)) {
+        act('update', b, b.content, target);
+      } else if (o.status === 'diverged' && splitBrain) {
+        keep('several copies were edited in different ways; pick one with "docsync promote"');
+      } else if (o.status === 'conflict' && T === 'auto') {
+        act('source-wins', b, b.content, target);
+      } else if ((o.status === 'diverged' || o.status === 'conflict') && opts.force) {
+        act('force', b, b.content, target);
+      } else {
+        keep(o.status === 'diverged' ? 'copy edited by hand; "docsync promote" to keep it, "--force" to revert' : 'source and copy both changed; choose one');
+      }
+      continue;
+    }
+
+    // derived
+    if (o.status === 'ok' && !targetMoved) {
+      records[o.key] = { hash: H, syncedWith: targetHash };
+    } else if (T === 'auto' && config.rewriter) {
+      act('rewrite', b, b.content);
+    } else {
+      keep(
+        T === 'auto'
+          ? 'derived copy needs a rewrite; configure "rewriter" in .docsync/config.json to automate it'
+          : 'derived copy: edit it by hand, then "docsync accept"',
+      );
+    }
+  }
+  return { target, actions, attention, records };
+}
+
+export function sync(root: string, opts: SyncOptions = {}): SyncResult {
+  const config = readConfig(root);
+  const { blocks, errors } = scan(root);
+  const lock = readLock(root);
+  const report = analyze(blocks, errors, lock, config, opts.trust);
+  const applied: Action[] = [];
+  const pending: Action[] = [];
+  const needsAttention: Attention[] = [];
+  const edits: Edit[] = [];
+
+  const liveUnits = new Set(report.units.map((u) => u.unit));
+  for (const u of report.units) {
+    if (!u.source || u.errors.length) continue; // leave its lock record untouched
+    const plan = planUnit(u, config, lock.units[u.unit], opts);
+    needsAttention.push(...plan.attention);
+    const canApply = !opts.dryRun && (u.trust !== 'strict' || opts.yes === true);
+    if (!canApply) {
+      pending.push(...plan.actions);
+      continue;
+    }
+    const prev = lock.units[u.unit];
+    const targetHash = hash(plan.target);
+    for (const a of plan.actions) {
+      if (a.kind === 'rewrite') {
+        const r = runRewriter(root, config.rewriter!, {
+          unit: u.unit,
+          file: a.block.file,
+          line: a.block.startLine,
+          previousSource: prev?.sourceText,
+          source: plan.target,
+          copy: a.block.content,
+        });
+        if (!r.ok) {
+          const occ = u.occurrences.find((o) => o.block === a.block)!;
+          needsAttention.push({ occ, reason: `rewriter failed: ${r.error}` });
+          const oldRec = prev?.occurrences[occ.key];
+          if (oldRec) plan.records[occ.key] = oldRec;
+          continue;
+        }
+        a.after = r.text;
+        plan.records[keyOf(a.block)] = { hash: hash(r.text), syncedWith: targetHash };
+      } else if (a.block !== u.source) {
+        plan.records[keyOf(a.block)] = { hash: targetHash, syncedWith: targetHash };
+      }
+      edits.push({ block: a.block, content: a.after! });
+      applied.push(a);
+    }
+    lock.units[u.unit] = { source: keyOf(u.source), sourceHash: targetHash, sourceText: plan.target, occurrences: plan.records };
+  }
+
+  let prunedOrphans = 0;
+  if (!opts.dryRun) {
+    prunedOrphans = report.orphans.filter((o) => !liveUnits.has(o.unit) || lock.units[o.unit]?.occurrences[o.key] === undefined).length;
+    for (const id of Object.keys(lock.units)) if (!liveUnits.has(id)) delete lock.units[id];
+  }
+
+  let changedFiles: string[] = [];
+  if (!opts.dryRun) {
+    changedFiles = applyEdits(root, edits);
+    writeLock(root, lock);
+    appendHistory(
+      root,
+      applied.map((a) => ({
+        action: a.kind,
+        unit: a.unit,
+        file: a.block.file,
+        line: a.block.startLine,
+        trust: a.trust,
+        before: a.before,
+        after: a.after,
+      })),
+    );
+  }
+  return { report, applied, pending, needsAttention, prunedOrphans, changedFiles };
+}
+
+/** Parse "path" or "path#n" into a matcher for occurrences. */
+function matcher(spec?: string): (b: Block) => boolean {
+  if (!spec) return () => true;
+  const m = /^(.*)#(\d+)$/.exec(spec);
+  const file = (m ? m[1] : spec).replace(/\\/g, '/').replace(/^\.\//, '');
+  const index = m ? Number(m[2]) : undefined;
+  return (b) => b.file === file && (index === undefined || b.index === index);
+}
+
+function findUnit(report: Report, unit: string): UnitReport {
+  const u = report.units.find((x) => x.unit === unit);
+  if (!u) throw new Error(`unit "${unit}" not found`);
+  if (!u.source || u.errors.length) throw new Error(`unit "${unit}": ${u.errors.join('; ')}`);
+  return u;
+}
+
+/**
+ * Record derived copies as up to date with the current source, after a person
+ * has checked or rewritten them by hand.
+ */
+export function accept(root: string, unit: string, spec?: string): OccReport[] {
+  const u = findUnit(check(root), unit);
+  const match = matcher(spec);
+  const picked = u.occurrences.filter((o) => match(o.block));
+  if (picked.length === 0) throw new Error(`no copy of "${unit}" matches ${spec}`);
+  const exact = picked.filter((o) => o.block.mode === 'exact' && o.status !== 'ok');
+  if (exact.length) {
+    throw new Error(
+      `exact copies cannot be accepted while they differ from the source (${exact.map((o) => o.key).join(', ')}); ` +
+        'run "docsync sync" or "docsync promote"',
+    );
+  }
+  const lock = readLock(root);
+  const rec = (lock.units[unit] ??= { source: keyOf(u.source!), sourceHash: u.sourceHash!, occurrences: {} });
+  rec.source = keyOf(u.source!);
+  rec.sourceHash = u.sourceHash!;
+  rec.sourceText = u.source!.content;
+  for (const o of picked) rec.occurrences[o.key] = { hash: hash(o.block.content), syncedWith: u.sourceHash! };
+  writeLock(root, lock);
+  appendHistory(
+    root,
+    picked.map((o) => ({ action: 'accept' as const, unit, file: o.block.file, line: o.block.startLine, trust: u.trust })),
+  );
+  return picked;
+}
+
+/**
+ * Make a copy's content the new source content, then sync every other copy.
+ * Running promote is itself the approval, so strict units are synced too.
+ */
+export function promote(root: string, unit: string, spec: string, opts: SyncOptions = {}): SyncResult {
+  const u = findUnit(check(root, opts.trust), unit);
+  const match = matcher(spec);
+  const picked = u.occurrences.filter((o) => match(o.block));
+  if (picked.length !== 1) {
+    throw new Error(
+      picked.length === 0 ? `no copy of "${unit}" matches ${spec}` : `${spec} has several copies of "${unit}"; use path#n`,
+    );
+  }
+  const occ = picked[0];
+  applyEdits(root, [{ block: u.source!, content: occ.block.content }]);
+  appendHistory(root, [
+    { action: 'promote', unit, file: u.source!.file, line: u.source!.startLine, trust: u.trust, before: u.source!.content, after: occ.block.content },
+  ]);
+  const result = sync(root, { ...opts, yes: true });
+  if (occ.block.mode === 'derived') accept(root, unit, occ.key);
+  return result;
+}

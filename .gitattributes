@@ -1,0 +1,2 @@
+# Repo always stores LF; working copy uses LF too (CLI shebang must stay LF on Linux/macOS).
+* text=auto eol=lf

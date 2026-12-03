@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>docsync graph</title>
+<style>
+:root {
+  --bg: #fbfaf8; --panel: #ffffff; --ink: #1d1d1f; --muted: #6b6b70; --line: #d9d6d0;
+  --ok: #2f7d4f; --untracked: #5b6b8c; --stale: #b7791f; --diverged: #8a4fbf; --conflict: #c0392b; --error: #c0392b;
+  --file: #eef0f3; --unit: #1d1d1f; --unit-ink: #ffffff; --accent: #2b59c3;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #161618; --panel: #1f1f22; --ink: #ececef; --muted: #9a9aa2; --line: #34343a;
+    --ok: #5cbf86; --untracked: #8fa0c4; --stale: #e0a84a; --diverged: #b98be6; --conflict: #ef6b5e; --error: #ef6b5e;
+    --file: #2a2a2f; --unit: #ececef; --unit-ink: #161618; --accent: #7fa2ff;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink);
+  font: 14px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+.app { display: grid; grid-template-columns: 1fr 340px; grid-template-rows: auto 1fr; height: 100%; }
+header { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 16px;
+  padding: 12px 20px; border-bottom: 1px solid var(--line); }
+h1 { font-size: 16px; margin: 0; font-weight: 650; letter-spacing: -0.01em; }
+.stats { display: flex; gap: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.stats b { color: var(--ink); font-weight: 600; }
+.stats .bad b { color: var(--conflict); }
+.controls { margin-left: auto; display: flex; gap: 12px; align-items: center; }
+input[type=search] { font: inherit; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--panel); color: var(--ink); width: 200px; }
+label.toggle { display: flex; gap: 6px; align-items: center; color: var(--muted); cursor: pointer; user-select: none; }
+button { font: inherit; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer; }
+#stage { position: relative; overflow: hidden; }
+svg { width: 100%; height: 100%; display: block; cursor: grab; }
+svg.panning { cursor: grabbing; }
+.edge { fill: none; stroke: var(--line); stroke-width: 1.5; }
+.edge.source { stroke-width: 3; stroke: var(--muted); }
+.edge.derived { stroke-dasharray: 5 4; }
+.edge.st-stale { stroke: var(--stale); } .edge.st-diverged { stroke: var(--diverged); }
+.edge.st-conflict, .edge.st-error { stroke: var(--conflict); } .edge.st-untracked { stroke: var(--untracked); }
+.node { cursor: pointer; }
+.node.file rect { fill: var(--file); stroke: var(--line); }
+.node.file text { fill: var(--ink); font-size: 12px; }
+.node.unit rect { fill: var(--unit); }
+.node.unit text { fill: var(--unit-ink); font-size: 12px; font-weight: 600; }
+.node .dot { stroke: var(--panel); stroke-width: 2; }
+.dim { opacity: 0.15; }
+.node.selected rect { stroke: var(--accent); stroke-width: 2.5; }
+aside { border-left: 1px solid var(--line); background: var(--panel); overflow: auto; padding: 18px 20px; }
+aside h2 { font-size: 15px; margin: 0 0 2px; word-break: break-all; }
+aside .kind { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; }
+aside ul { list-style: none; padding: 0; margin: 12px 0; }
+aside li { padding: 8px 0; border-top: 1px solid var(--line); }
+aside li .where { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; word-break: break-all; }
+aside li .detail { color: var(--muted); font-size: 12px; }
+aside pre { white-space: pre-wrap; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px; font-size: 12px; }
+.pill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; color: #fff; margin-right: 6px; }
+.legend { display: grid; gap: 6px; margin-top: 18px; color: var(--muted); font-size: 12px; }
+.legend div { display: flex; align-items: center; gap: 8px; }
+.legend svg { width: 36px; height: 10px; cursor: default; }
+.empty { color: var(--muted); }
+@media (max-width: 800px) { .app { grid-template-columns: 1fr; grid-template-rows: auto 60vh auto; } aside { border-left: 0; border-top: 1px solid var(--line); } }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>docsync graph</h1>
+    <div class="stats" id="stats"></div>
+    <div class="controls">
+      <input type="search" id="q" placeholder="Filter files or units">
+      <label class="toggle"><input type="checkbox" id="onlyBad"> Out of sync only</label>
+      <button id="fit">Fit</button>
+    </div>
+  </header>
+  <div id="stage"><svg id="svg"><g id="vp"><g id="edges"></g><g id="nodes"></g></g></svg></div>
+  <aside id="side"></aside>
+</div>
+<script>
+const G = {"generatedAt":"2026-12-03T23:27:10.739Z","nodes":[{"id":"u:env-vars","type":"unit","label":"env-vars","status":"stale","trust":"strict","preview":"- DATABASE_URL: Postgres connection string\n- JWT_SECRET: secret used to sign access tokens","errors":[]},{"id":"f:docs/setup.md","type":"file","label":"docs/setup.md","status":"ok"},{"id":"f:CONTRIBUTING.md","type":"file","label":"CONTRIBUTING.md","status":"stale"},{"id":"f:src/server/app.ts","type":"file","label":"src/server/app.ts","status":"diverged"},{"id":"u:install","type":"unit","label":"install","status":"ok","trust":"balanced","preview":"1. Install Node.js 20+\n2. Run `npm install`","errors":[]},{"id":"f:README.md","type":"file","label":"README.md","status":"ok"},{"id":"u:rate-limit","type":"unit","label":"rate-limit","status":"diverged","trust":"balanced","preview":"Max 100 requests per minute per IP.","errors":[]},{"id":"f:docs/api/auth.md","type":"file","label":"docs/api/auth.md","status":"ok"},{"id":"u:token-ttl","type":"unit","label":"token-ttl","status":"ok","trust":"balanced","preview":"Access tokens expire after 30 minutes.","errors":[]},{"id":"f:src/auth/token.ts","type":"file","label":"src/auth/token.ts","status":"ok"}],"edges":[{"file":"f:docs/setup.md","unit":"u:env-vars","role":"source","status":"ok","lines":[6],"detail":""},{"file":"f:CONTRIBUTING.md","unit":"u:env-vars","role":"exact","status":"stale","lines":[6],"detail":"source changed since the last sync"},{"file":"f:src/server/app.ts","unit":"u:env-vars","role":"derived","status":"stale","lines":[5],"detail":"source changed since the last sync"},{"file":"f:docs/setup.md","unit":"u:install","role":"source","status":"ok","lines":[2],"detail":""},{"file":"f:CONTRIBUTING.md","unit":"u:install","role":"exact","status":"ok","lines":[2],"detail":""},{"file":"f:README.md","unit":"u:install","role":"exact","status":"ok","lines":[2],"detail":""},{"file":"f:README.md","unit":"u:install","role":"derived","status":"ok","lines":[6],"detail":""},{"file":"f:docs/api/auth.md","unit":"u:rate-limit","role":"source","status":"ok","lines":[5],"detail":""},{"file":"f:src/server/app.ts","unit":"u:rate-limit","role":"exact","status":"diverged","lines":[1],"detail":"this copy was edited but the source was not"},{"file":"f:docs/api/auth.md","unit":"u:token-ttl","role":"source","status":"ok","lines":[2],"detail":""},{"file":"f:README.md","unit":"u:token-ttl","role":"exact","status":"ok","lines":[9],"detail":""},{"file":"f:src/auth/token.ts","unit":"u:token-ttl","role":"exact","status":"ok","lines":[2],"detail":""}]};
+const STATUS_LABEL = { ok: 'In sync', untracked: 'Untracked', stale: 'Stale', diverged: 'Diverged', conflict: 'Conflict', error: 'Error' };
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const color = (s) => css('--' + s);
+const NS = 'http://www.w3.org/2000/svg';
+const el = (tag, attrs = {}, parent) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; };
+const h = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+
+const byId = new Map(G.nodes.map((n) => [n.id, n]));
+const nbrs = new Map(G.nodes.map((n) => [n.id, new Set()]));
+for (const e of G.edges) { nbrs.get(e.file).add(e.unit); nbrs.get(e.unit).add(e.file); }
+
+// ---- stats
+const units = G.nodes.filter((n) => n.type === 'unit');
+const files = G.nodes.filter((n) => n.type === 'file');
+const badUnits = units.filter((n) => n.status !== 'ok').length;
+const stats = document.getElementById('stats');
+[['units', units.length], ['files', files.length], ['links', G.edges.length], ['out of sync', badUnits]].forEach(([k, v], i) => {
+  const s = h('span', i === 3 && v ? 'bad' : ''); const b = h('b', '', String(v)); s.append(b, ' ' + k); stats.append(s);
+});
+
+// ---- layout: deterministic force simulation
+const W = 1200, H = 800;
+let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+G.nodes.forEach((n, i) => { n.x = W / 2 + (rnd() - 0.5) * W * 0.8; n.y = H / 2 + (rnd() - 0.5) * H * 0.8; n.vx = 0; n.vy = 0; });
+function simulate(iter) {
+  const N = G.nodes;
+  for (let t = 0; t < iter; t++) {
+    const alpha = 1 - t / iter;
+    for (let i = 0; i < N.length; i++) for (let j = i + 1; j < N.length; j++) {
+      const a = N[i], b = N[j]; let dx = b.x - a.x, dy = b.y - a.y; let d2 = dx * dx + dy * dy || 0.01;
+      const f = 9000 / d2; const d = Math.sqrt(d2); dx /= d; dy /= d;
+      a.vx -= dx * f; a.vy -= dy * f; b.vx += dx * f; b.vy += dy * f;
+    }
+    for (const e of G.edges) {
+      const a = byId.get(e.file), b = byId.get(e.unit); const dx = b.x - a.x, dy = b.y - a.y; const d = Math.hypot(dx, dy) || 1;
+      const f = (d - 170) * 0.04; a.vx += dx / d * f; a.vy += dy / d * f; b.vx -= dx / d * f; b.vy -= dy / d * f;
+    }
+    for (const n of N) {
+      n.vx += (W / 2 - n.x) * 0.004; n.vy += (H / 2 - n.y) * 0.004;
+      n.x += Math.max(-30, Math.min(30, n.vx)) * alpha; n.y += Math.max(-30, Math.min(30, n.vy)) * alpha;
+      n.vx *= 0.6; n.vy *= 0.6;
+    }
+  }
+}
+simulate(G.nodes.length > 400 ? 150 : 400);
+
+// ---- render
+const svg = document.getElementById('svg'), vp = document.getElementById('vp');
+const gE = document.getElementById('edges'), gN = document.getElementById('nodes');
+const edgeEls = G.edges.map((e) => {
+  const p = el('path', { class: 'edge ' + e.role + ' st-' + e.status }, gE);
+  const t = el('title', {}, p); t.textContent = e.role + ' · ' + STATUS_LABEL[e.status];
+  return p;
+});
+const shortLabel = (n) => { const s = n.label; return s.length > 34 ? '…' + s.slice(-33) : s; };
+const nodeEls = G.nodes.map((n) => {
+  const g = el('g', { class: 'node ' + n.type }, gN);
+  const label = shortLabel(n);
+  const w = Math.max(48, label.length * 7 + 22), hgt = 26;
+  n.w = w; n.h = hgt;
+  el('rect', { x: -w / 2, y: -hgt / 2, width: w, height: hgt, rx: n.type === 'unit' ? 13 : 6 }, g);
+  const t = el('text', { 'text-anchor': 'middle', 'dominant-baseline': 'central' }, g); t.textContent = label;
+  el('circle', { class: 'dot', cx: w / 2 - 2, cy: -hgt / 2 + 2, r: 5, fill: color(n.status) }, g);
+  const tip = el('title', {}, g); tip.textContent = n.label + ' — ' + STATUS_LABEL[n.status];
+  g.addEventListener('pointerdown', (ev) => startDrag(ev, n));
+  return g;
+});
+function draw() {
+  G.nodes.forEach((n, i) => nodeEls[i].setAttribute('transform', 'translate(' + n.x + ',' + n.y + ')'));
+  G.edges.forEach((e, i) => {
+    const a = byId.get(e.file), b = byId.get(e.unit);
+    const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2 - 12;
+    edgeEls[i].setAttribute('d', 'M' + a.x + ',' + a.y + ' Q' + mx + ',' + my + ' ' + b.x + ',' + b.y);
+  });
+}
+draw();
+
+// ---- pan / zoom / drag
+let view = { x: 0, y: 0, k: 1 };
+const apply = () => vp.setAttribute('transform', 'translate(' + view.x + ',' + view.y + ') scale(' + view.k + ')');
+function fit() {
+  const xs = G.nodes.map((n) => n.x), ys = G.nodes.map((n) => n.y);
+  if (!xs.length) return;
+  const r = svg.getBoundingClientRect();
+  const minX = Math.min(...xs) - 120, maxX = Math.max(...xs) + 120, minY = Math.min(...ys) - 60, maxY = Math.max(...ys) + 60;
+  view.k = Math.min(r.width / (maxX - minX), r.height / (maxY - minY), 1.6);
+  view.x = (r.width - (maxX - minX) * view.k) / 2 - minX * view.k;
+  view.y = (r.height - (maxY - minY) * view.k) / 2 - minY * view.k;
+  apply();
+}
+const toWorld = (cx, cy) => { const r = svg.getBoundingClientRect(); return [(cx - r.left - view.x) / view.k, (cy - r.top - view.y) / view.k]; };
+let drag = null;
+function startDrag(ev, n) { ev.stopPropagation(); drag = { n, moved: false, sx: ev.clientX, sy: ev.clientY }; }
+svg.addEventListener('pointerdown', (ev) => { drag = { pan: true, sx: ev.clientX - view.x, sy: ev.clientY - view.y, moved: false }; svg.classList.add('panning'); svg.setPointerCapture(ev.pointerId); });
+svg.addEventListener('pointermove', (ev) => {
+  if (!drag) return;
+  if (!drag.pan && Math.hypot(ev.clientX - drag.sx, ev.clientY - drag.sy) < 4) return;
+  drag.moved = true;
+  if (drag.pan) { view.x = ev.clientX - drag.sx; view.y = ev.clientY - drag.sy; apply(); }
+  else { const [x, y] = toWorld(ev.clientX, ev.clientY); drag.n.x = x; drag.n.y = y; draw(); }
+});
+svg.addEventListener('pointerup', () => {
+  if (drag && !drag.moved) select(drag.pan ? null : drag.n.id);
+  drag = null; svg.classList.remove('panning'); });
+svg.addEventListener('wheel', (ev) => {
+  ev.preventDefault();
+  const r = svg.getBoundingClientRect(); const cx = ev.clientX - r.left, cy = ev.clientY - r.top;
+  const k = Math.max(0.2, Math.min(4, view.k * Math.exp(-ev.deltaY * 0.0015)));
+  view.x = cx - (cx - view.x) * (k / view.k); view.y = cy - (cy - view.y) * (k / view.k); view.k = k; apply();
+}, { passive: false });
+document.getElementById('fit').onclick = fit;
+
+// ---- filter + selection
+let selected = null;
+const q = document.getElementById('q'), onlyBad = document.getElementById('onlyBad');
+function visible(n) {
+  if (onlyBad.checked && n.status === 'ok') return false;
+  const s = q.value.trim().toLowerCase();
+  if (!s) return true;
+  if (n.label.toLowerCase().includes(s)) return true;
+  for (const m of nbrs.get(n.id)) if (byId.get(m).label.toLowerCase().includes(s)) return true;
+  return false;
+}
+function refresh() {
+  const focus = selected ? new Set([selected, ...nbrs.get(selected)]) : null;
+  G.nodes.forEach((n, i) => {
+    const on = visible(n) && (!focus || focus.has(n.id));
+    nodeEls[i].classList.toggle('dim', !on);
+    nodeEls[i].classList.toggle('selected', n.id === selected);
+  });
+  G.edges.forEach((e, i) => {
+    const on = visible(byId.get(e.file)) && visible(byId.get(e.unit)) && (!focus || e.file === selected || e.unit === selected);
+    edgeEls[i].classList.toggle('dim', !on);
+  });
+}
+q.addEventListener('input', refresh); onlyBad.addEventListener('change', refresh);
+
+const side = document.getElementById('side');
+function pill(status) { const p = h('span', 'pill', STATUS_LABEL[status]); p.style.background = color(status); return p; }
+function select(id) {
+  selected = id; refresh(); side.replaceChildren();
+  if (!id) return overview();
+  const n = byId.get(id);
+  side.append(h('div', 'kind', n.type === 'unit' ? 'Unit · trust: ' + n.trust : 'File'), h('h2', '', n.label));
+  const st = h('div'); st.append(pill(n.status)); side.append(st);
+  for (const err of n.errors || []) side.append(h('p', 'detail', '⚠ ' + err));
+  const list = h('ul');
+  const rel = G.edges.filter((e) => (n.type === 'unit' ? e.unit === id : e.file === id));
+  rel.sort((a, b) => (a.role === 'source' ? -1 : b.role === 'source' ? 1 : 0));
+  for (const e of rel) {
+    const other = byId.get(n.type === 'unit' ? e.file : e.unit);
+    const li = h('li'); const top = h('div'); top.append(pill(e.status), h('b', '', e.role));
+    const w = h('div', 'where', other.label + (n.type === 'unit' ? ':' + e.lines.join(', ') : ' (line ' + e.lines.join(', ') + ')'));
+    w.style.cursor = 'pointer'; w.onclick = () => select(other.id);
+    li.append(top, w); if (e.detail) li.append(h('div', 'detail', e.detail)); list.append(li);
+  }
+  side.append(list);
+  if (n.preview) { side.append(h('div', 'kind', 'Source content')); side.append(h('pre', '', n.preview)); }
+}
+function overview() {
+  side.append(h('div', 'kind', 'Overview'), h('h2', '', badUnits ? badUnits + ' unit(s) need attention' : 'Everything is in sync'));
+  const list = h('ul');
+  for (const n of units.filter((u) => u.status !== 'ok')) {
+    const li = h('li'); li.append(pill(n.status), h('b', '', n.label)); li.style.cursor = 'pointer'; li.onclick = () => select(n.id); list.append(li);
+  }
+  if (!badUnits) list.append(h('li', 'empty', 'Click a unit or file to see its links.'));
+  side.append(list);
+  const lg = h('div', 'legend');
+  const row = (dash, width, stroke, text) => { const d = h('div'); const s = el('svg', {}); el('line', { x1: 0, y1: 5, x2: 36, y2: 5, stroke: stroke, 'stroke-width': width, 'stroke-dasharray': dash }, s); d.append(s, text); lg.append(d); };
+  row('', 3, color('muted'), 'source (owns the content)');
+  row('', 1.5, color('muted'), 'exact copy');
+  row('5 4', 1.5, color('muted'), 'derived copy (reworded)');
+  for (const s of ['stale', 'diverged', 'conflict', 'untracked']) row('', 2, color(s), STATUS_LABEL[s]);
+  side.append(h('div', 'kind', 'Legend'), lg);
+}
+select(null);
+requestAnimationFrame(fit);
+window.addEventListener('resize', fit);
+</script>
+</body>
+</html>
