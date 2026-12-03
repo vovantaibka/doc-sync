@@ -1,0 +1,67 @@
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+
+/**
+ * The rewriter is a shell command read from the repository's own config, so cloning
+ * a repository must not be enough to run it. Each machine approves the exact command
+ * for each project, and the approval lives outside the repository (in the user's home),
+ * where a commit cannot add or change it. Changing the command needs a new approval.
+ */
+interface Approvals {
+  version: 1;
+  /** project root (real path) -> approved rewriter command */
+  rewriters: Record<string, string>;
+}
+
+export function approvalsPath(): string {
+  return join(process.env.DOCSYNC_HOME || join(homedir(), '.docsync'), 'approved-rewriters.json');
+}
+
+function projectKey(root: string): string {
+  let p = resolve(root);
+  try {
+    p = realpathSync(p);
+  } catch {
+    // keep the resolved path
+  }
+  return process.platform === 'win32' ? p.toLowerCase() : p;
+}
+
+function readApprovals(): Approvals {
+  const p = approvalsPath();
+  if (!existsSync(p)) return { version: 1, rewriters: {} };
+  try {
+    const data = JSON.parse(readFileSync(p, 'utf8')) as Approvals;
+    if (data.version === 1 && data.rewriters && typeof data.rewriters === 'object') return data;
+  } catch {
+    // unreadable file: treat as no approvals, never as approved
+  }
+  return { version: 1, rewriters: {} };
+}
+
+function writeApprovals(a: Approvals): void {
+  const p = approvalsPath();
+  mkdirSync(dirname(p), { recursive: true });
+  writeFileSync(p, JSON.stringify(a, null, 2) + '\n');
+}
+
+export function isRewriterApproved(root: string, command: string): boolean {
+  return readApprovals().rewriters[projectKey(root)] === command;
+}
+
+export function approveRewriter(root: string, command: string): void {
+  const a = readApprovals();
+  a.rewriters[projectKey(root)] = command;
+  writeApprovals(a);
+}
+
+/** Returns true when an approval was removed. */
+export function revokeRewriter(root: string): boolean {
+  const a = readApprovals();
+  const key = projectKey(root);
+  if (!(key in a.rewriters)) return false;
+  delete a.rewriters[key];
+  writeApprovals(a);
+  return true;
+}

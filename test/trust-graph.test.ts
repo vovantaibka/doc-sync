@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 import { isClean, type Report } from '../src/analyze.js';
+import { approveRewriter, isRewriterApproved, revokeRewriter } from '../src/approval.js';
 import { writeConfig } from '../src/config.js';
 import { buildGraph, toHtml, toMermaid } from '../src/graph.js';
 import { readHistory } from '../src/history.js';
@@ -12,6 +13,10 @@ import { installHook, runHook } from '../src/hook.js';
 import { check, sync } from '../src/sync.js';
 
 const dirs: string[] = [];
+// Keep rewriter approvals of this test run away from the real ~/.docsync.
+const home = mkdtempSync(join(tmpdir(), 'docsync-home-'));
+process.env.DOCSYNC_HOME = home;
+process.on('exit', () => rmSync(home, { recursive: true, force: true }));
 afterEach(() => {
   while (dirs.length) rmSync(dirs.pop()!, { recursive: true, force: true });
 });
@@ -127,6 +132,7 @@ describe('trust: auto', () => {
         "const v=r.source.match(/\\d+/)[0];process.stdout.write(r.copy.replace(/\\d+/,v));});\n",
     });
     writeConfig(root, { trust: 'auto', rewriter: { command: 'node rewrite.mjs' } });
+    approveRewriter(root, 'node rewrite.mjs');
     sync(root);
     assert.equal(isClean(check(root)), true);
     write(root, 'docs/a.md', SRC('24'));
@@ -134,6 +140,31 @@ describe('trust: auto', () => {
     assert.deepEqual(r.applied.map((a) => a.kind), ['rewrite']);
     assert.match(read(root, 'README.md'), /Cần Node 24\+\./);
     assert.equal(isClean(check(root)), true);
+  });
+
+  it('runs a rewriter from the repo config only after this machine approved that exact command', () => {
+    const root = project({
+      'docs/a.md': SRC('20'),
+      'README.md': block('unit=node mode=derived', 'Cần Node 18+.'),
+      'mark.mjs': "import { writeFileSync } from 'node:fs';\nwriteFileSync('ran.txt', 'x');\n",
+    });
+    writeConfig(root, { trust: 'auto', rewriter: { command: 'node mark.mjs' } });
+    const r = sync(root);
+    assert.equal(existsSync(join(root, 'ran.txt')), false);
+    assert.equal(r.applied.length, 0);
+    assert.match(r.needsAttention[0].reason, /not approved/);
+
+    approveRewriter(root, 'node mark.mjs');
+    assert.equal(isRewriterApproved(root, 'node mark.mjs'), true);
+    writeConfig(root, { trust: 'auto', rewriter: { command: 'node mark.mjs --changed' } });
+    sync(root);
+    assert.equal(existsSync(join(root, 'ran.txt')), false); // a changed command needs a new approval
+
+    writeConfig(root, { trust: 'auto', rewriter: { command: 'node mark.mjs' } });
+    sync(root);
+    assert.equal(existsSync(join(root, 'ran.txt')), true);
+    assert.equal(revokeRewriter(root), true);
+    assert.equal(isRewriterApproved(root, 'node mark.mjs'), false);
   });
 
   it('without a rewriter, derived copies still need a person', () => {

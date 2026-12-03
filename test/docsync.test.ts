@@ -199,3 +199,40 @@ describe('check and sync', () => {
     assert.equal(read(root, 'README.md'), '<!-- docsync:unit=node-version -->\r\n\r\nRequires Node.js 20 or newer.\r\n\r\n<!-- /docsync -->\r\n');
   });
 });
+
+describe('safe writes', () => {
+  const GLOB_MD = '<!-- docsync:unit=glob source -->\nMatch `src/**/*.ts` files.\n<!-- /docsync -->\n';
+  const JSDOC = '/**\n * docsync:unit=glob\n * old\n * /docsync\n */\nexport const x = 1;\n';
+
+  it('never writes "*/" into a block comment, but still updates line comments', () => {
+    const root = project({ 'docs/a.md': GLOB_MD, 'src/a.ts': JSDOC, 'tool.py': '# docsync:unit=glob\n# old\n# /docsync\n' });
+    const r = sync(root);
+    assert.equal(read(root, 'src/a.ts'), JSDOC);
+    assert.equal(r.needsAttention.length, 1);
+    assert.match(r.needsAttention[0].reason, /"\*\/"/);
+    assert.match(read(root, 'tool.py'), /# Match `src\/\*\*\/\*\.ts` files\./);
+    assert.equal(isClean(check(root)), false); // the blocked copy stays visible
+  });
+
+  it('refuses --force and promote when they would break a block comment', () => {
+    const root = project({ 'src/a.ts': '/**\n * docsync:unit=glob source\n * Match ts files.\n * /docsync\n */\n', 'README.md': GLOB_MD.replace(' source', '') });
+    sync(root, { force: true });
+    assert.match(read(root, 'README.md'), /Match ts files\./);
+    write(root, 'README.md', GLOB_MD.replace(' source', ''));
+    assert.equal(sync(root, { force: true }).applied.length, 1); // reverting the markdown copy is safe
+    write(root, 'README.md', GLOB_MD.replace(' source', ''));
+    assert.throws(() => promote(root, 'glob', 'README.md'), /"\*\/"/);
+    assert.match(read(root, 'src/a.ts'), /Match ts files\./);
+  });
+
+  it('does not write text that would not read back the same (unclosed fence)', () => {
+    const root = project({
+      'src/a.ts': '// docsync:unit=f source\n// ```js\n// const a = 1;\n// /docsync\n',
+      'README.md': '<!-- docsync:unit=f -->\nold\n<!-- /docsync -->\n',
+    });
+    const r = sync(root);
+    assert.equal(r.applied.length, 0);
+    assert.match(r.needsAttention[0].reason, /read back/);
+    assert.equal(read(root, 'README.md'), '<!-- docsync:unit=f -->\nold\n<!-- /docsync -->\n');
+  });
+});

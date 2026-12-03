@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { FAILING, isClean, where, type Report } from './analyze.js';
+import { approvalsPath, approveRewriter, isRewriterApproved, revokeRewriter } from './approval.js';
 import { isTrust, readConfig, TRUST_LEVELS, type Trust } from './config.js';
 import { findRoot, initProject, initRoot, writeAgentSection } from './project.js';
 import { ARROW_MODES, buildGraph, LAYOUT_MODES, toHtml, toMermaid, type ArrowMode, type LayoutMode } from './graph.js';
@@ -25,6 +26,8 @@ Usage:
   docsync promote <unit> <file[#n]>            Make a copy the new source content, then sync the rest
   docsync watch                                Sync on every file change (strict units are only reported)
   docsync hook install|uninstall|run           Git pre-commit hook: sync, stage the fixes, block if still out of sync
+  docsync rewriter [allow|revoke]              Show the rewriter command, or approve/revoke it on this machine.
+                                               It only runs after "allow", and again after every change to it.
   docsync graph [--format html|mermaid|json] [--out file] [--open]
                 [--arrows depends|flow] [--layout layered|force]
                                                Visualize which files share which content.
@@ -263,6 +266,28 @@ function main(argv: string[]): number | 'keep-alive' {
         return clean ? 0 : 1;
       }
       throw new Error('usage: docsync hook install|uninstall|run');
+    }
+    case 'rewriter': {
+      const sub = rest[0];
+      if (sub === 'revoke') {
+        console.log(revokeRewriter(root) ? `revoked the rewriter approval for ${root}` : 'no rewriter approval for this project');
+        return 0;
+      }
+      if (sub !== undefined && sub !== 'allow') throw new Error('usage: docsync rewriter [allow|revoke]');
+      const command = readConfig(root).rewriter?.command;
+      if (command === undefined) {
+        console.log('no rewriter configured in .docsync/config.json');
+        return sub === 'allow' ? 1 : 0;
+      }
+      if (sub === 'allow') {
+        approveRewriter(root, command);
+        console.log(`approved on this machine (stored in ${approvalsPath()}):\n  ${command}`);
+        console.log('It runs with your permissions. If the command changes, docsync asks for approval again.');
+        return 0;
+      }
+      const ok = isRewriterApproved(root, command);
+      console.log(`rewriter: ${command}\nstatus:   ${ok ? 'approved on this machine' : 'NOT approved; read the command, then run "docsync rewriter allow"'}`);
+      return 0;
     }
     case 'graph': {
       const arrows = str('arrows');

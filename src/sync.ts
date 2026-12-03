@@ -1,10 +1,11 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { isRewriterApproved } from './approval.js';
 import { analyze, keyOf, type OccReport, type Report, type UnitReport } from './analyze.js';
 import { readConfig, type Config, type Trust } from './config.js';
 import { appendHistory, type HistoryAction } from './history.js';
 import { readLock, writeLock, type OccRecord, type UnitRecord } from './lock.js';
-import { render, type Block } from './parse.js';
+import { render, unsafeContent, type Block } from './parse.js';
 import { runRewriter } from './rewriter.js';
 import { scan } from './scan.js';
 import { hash } from './util.js';
@@ -80,7 +81,13 @@ interface UnitPlan {
 }
 
 /** Decide what should happen to every copy of a unit, according to its trust level. */
-function planUnit(u: UnitReport, config: Config, lockRec: UnitRecord | undefined, opts: SyncOptions): UnitPlan {
+function planUnit(
+  u: UnitReport,
+  config: Config,
+  lockRec: UnitRecord | undefined,
+  opts: SyncOptions,
+  rewriterApproved: boolean,
+): UnitPlan {
   const source = u.source!;
   const T = u.trust;
   const S = u.sourceHash!;
@@ -96,11 +103,15 @@ function planUnit(u: UnitReport, config: Config, lockRec: UnitRecord | undefined
   let target = source.content;
   const diverged = u.occurrences.filter((o) => o.block.mode === 'exact' && o.status === 'diverged');
   let splitBrain = false;
+  let promoteBlocked: string | undefined;
   if (T === 'auto' && !sourceChanged && diverged.length) {
     const versions = new Set(diverged.map((o) => o.block.content));
     if (versions.size === 1) {
-      target = diverged[0].block.content;
-      act('auto-promote', source, source.content, target);
+      promoteBlocked = unsafeContent(diverged[0].block.content, source);
+      if (!promoteBlocked) {
+        target = diverged[0].block.content;
+        act('auto-promote', source, source.content, target);
+      }
     } else {
       splitBrain = true;
     }
@@ -119,16 +130,26 @@ function planUnit(u: UnitReport, config: Config, lockRec: UnitRecord | undefined
     if (b.mode === 'exact') {
       if (H === targetHash) {
         records[o.key] = { hash: H, syncedWith: targetHash };
+        continue;
+      }
+      let write: Action['kind'] | undefined;
+      if (o.status === 'diverged' && promoteBlocked) {
+        keep(`cannot make this copy the new source: ${promoteBlocked}`);
       } else if (o.status === 'stale' || o.status === 'untracked' || (o.status === 'ok' && targetMoved)) {
-        act('update', b, b.content, target);
+        write = 'update';
       } else if (o.status === 'diverged' && splitBrain) {
         keep('several copies were edited in different ways; pick one with "docsync promote"');
       } else if (o.status === 'conflict' && T === 'auto') {
-        act('source-wins', b, b.content, target);
+        write = 'source-wins';
       } else if ((o.status === 'diverged' || o.status === 'conflict') && opts.force) {
-        act('force', b, b.content, target);
+        write = 'force';
       } else {
         keep(o.status === 'diverged' ? 'copy edited by hand; "docsync promote" to keep it, "--force" to revert' : 'source and copy both changed; choose one');
+      }
+      if (write) {
+        const unsafe = unsafeContent(target, b);
+        if (unsafe) keep(`not written: ${unsafe}`);
+        else act(write, b, b.content, target);
       }
       continue;
     }
@@ -136,8 +157,10 @@ function planUnit(u: UnitReport, config: Config, lockRec: UnitRecord | undefined
     // derived
     if (o.status === 'ok' && !targetMoved) {
       records[o.key] = { hash: H, syncedWith: targetHash };
-    } else if (T === 'auto' && config.rewriter) {
+    } else if (T === 'auto' && config.rewriter && rewriterApproved) {
       act('rewrite', b, b.content);
+    } else if (T === 'auto' && config.rewriter) {
+      keep('the rewriter command in .docsync/config.json is not approved on this machine; check it, then run "docsync rewriter allow"');
     } else {
       keep(
         T === 'auto'
@@ -158,11 +181,12 @@ export function sync(root: string, opts: SyncOptions = {}): SyncResult {
   const pending: Action[] = [];
   const needsAttention: Attention[] = [];
   const edits: Edit[] = [];
+  const rewriterApproved = config.rewriter !== undefined && isRewriterApproved(root, config.rewriter.command);
 
   const liveUnits = new Set(report.units.map((u) => u.unit));
   for (const u of report.units) {
     if (!u.source || u.errors.length) continue; // leave its lock record untouched
-    const plan = planUnit(u, config, lock.units[u.unit], opts);
+    const plan = planUnit(u, config, lock.units[u.unit], opts, rewriterApproved);
     needsAttention.push(...plan.attention);
     const canApply = !opts.dryRun && (u.trust !== 'strict' || opts.yes === true);
     if (!canApply) {
@@ -181,9 +205,10 @@ export function sync(root: string, opts: SyncOptions = {}): SyncResult {
           source: plan.target,
           copy: a.block.content,
         });
-        if (!r.ok) {
+        const unsafe = r.ok ? unsafeContent(r.text, a.block) : undefined;
+        if (!r.ok || unsafe) {
           const occ = u.occurrences.find((o) => o.block === a.block)!;
-          needsAttention.push({ occ, reason: `rewriter failed: ${r.error}` });
+          needsAttention.push({ occ, reason: r.ok ? `rewriter output not written: ${unsafe}` : `rewriter failed: ${r.error}` });
           const oldRec = prev?.occurrences[occ.key];
           if (oldRec) plan.records[occ.key] = oldRec;
           continue;
@@ -285,6 +310,8 @@ export function promote(root: string, unit: string, spec: string, opts: SyncOpti
     );
   }
   const occ = picked[0];
+  const unsafe = unsafeContent(occ.block.content, u.source!);
+  if (unsafe) throw new Error(`cannot promote ${occ.key}: ${unsafe}`);
   applyEdits(root, [{ block: u.source!, content: occ.block.content }]);
   appendHistory(root, [
     { action: 'promote', unit, file: u.source!.file, line: u.source!.startLine, trust: u.trust, before: u.source!.content, after: occ.block.content },

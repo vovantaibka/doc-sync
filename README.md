@@ -4,7 +4,7 @@ Giữ cho cùng một nội dung tài liệu nằm ở nhiều nơi (Markdown v�
 
 ## Cài đặt
 
-Cài CLI một lần cho cả máy, sau đó bật cho từng dự án (giống `codegraph init`):
+Cần Node.js 20 trở lên. Cài CLI một lần cho cả máy, sau đó bật cho từng dự án (giống `codegraph init`):
 
 ```sh
 git clone https://github.com/vovantaibka/doc-sync.git && cd doc-sync
@@ -48,6 +48,8 @@ Mỗi **unit** là một nội dung cần thống nhất. Đúng một chỗ đ�
 
 Hỗ trợ các comment `//`, `#`, `--`, `/* */` và JSDoc ` * `. Marker nằm trong fenced code block của Markdown được bỏ qua.
 
+docsync không bao giờ ghi một nội dung làm đổi nghĩa file xung quanh. Nếu nội dung mới chứa `*/` (ví dụ glob `src/**/*.ts`) mà bản sao nằm trong comment `/* */`, hoặc chứa marker hay fence chưa đóng, thì bản sao đó được giữ nguyên và báo "need a person". Khi đó hãy đổi bản sao sang comment `//`, hoặc viết lại nội dung ở source.
+
 | Thuộc tính | Ý nghĩa |
 |---|---|
 | `unit=<id>` | Bắt buộc. Chữ, số, `.`, `_`, `-` |
@@ -78,7 +80,9 @@ Hỗ trợ các comment `//`, `#`, `--`, `/* */` và JSDoc ` * `. Marker nằm t
 
 Mức hiệu lực được xét theo thứ tự: `trust=` trên marker source, rồi `units.<id>.trust`, rồi `trust` chung. Cờ `--trust` trên dòng lệnh **chỉ siết chặt hơn, không bao giờ nới lỏng** mức đã cấu hình, nên CI hay một lệnh chạy tay không thể vượt qua mức `strict` của team.
 
-**Rewriter** là một lệnh shell tùy chọn: nhận JSON qua stdin `{unit, file, line, previousSource, source, copy}` và in nội dung mới của bản sao ra stdout. Bạn có thể nối nó với một LLM. Lệnh này được khai báo trong config của repo và chạy với quyền của người chạy docsync.
+**Rewriter** là một lệnh shell tùy chọn: nhận JSON qua stdin `{unit, file, line, previousSource, source, copy}` và in nội dung mới của bản sao ra stdout. Bạn có thể nối nó với một LLM.
+
+Lệnh này nằm trong config của repo và chạy với quyền của bạn, nên clone một repo về **không đủ** để nó chạy: mỗi máy phải duyệt đúng lệnh đó bằng `docsync rewriter allow`, sau khi đã đọc nó (xem bằng `docsync rewriter`). Phần duyệt lưu ngoài repo, ở `~/.docsync/approved-rewriters.json` (đổi chỗ bằng biến môi trường `DOCSYNC_HOME`), nên một commit không thể tự thêm hay sửa nó. Lệnh trong config đổi thì phải duyệt lại. Chưa duyệt thì bản derived được báo "need a person", không có gì chạy. Thu hồi bằng `docsync rewriter revoke`.
 
 Mọi thay đổi docsync tự làm đều ghi vào `.docsync/history.jsonl`, kèm nội dung cũ. Xem bằng `docsync log` (thêm `--verbose` để xem chi tiết từng thay đổi).
 
@@ -92,6 +96,7 @@ docsync accept <unit> [file#n]              # xác nhận bản derived đã đ�
 docsync promote <unit> <file>               # lấy một bản sao làm source mới rồi sync
 docsync watch                               # tự sync mỗi khi lưu file
 docsync hook install                        # git pre-commit: sync, stage các bản đã sửa, chặn commit nếu còn lệch
+docsync rewriter [allow|revoke]             # xem, duyệt hoặc thu hồi lệnh rewriter trên máy này
 docsync graph [--format html|mermaid|json] [--out file] [--open]
 docsync log [--limit n] [--verbose]
 docsync list

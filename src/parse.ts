@@ -22,6 +22,8 @@ export interface Block {
   content: string;
   /** Prefix put before every content line when writing (code comments only). */
   prefix: string;
+  /** Content sits inside a block comment, where the two characters "*" + "/" would end the comment. */
+  blockComment: boolean;
   /** Blank lines kept between the markers and the content. */
   padTop: number;
   padBottom: number;
@@ -148,6 +150,7 @@ export function parseFile(file: string, text: string): ParseResult {
         endLine: i + 1,
         content,
         prefix,
+        blockComment: kind === 'code' && prefix.trimStart().startsWith('*'),
         padTop: countBlank(body),
         padBottom: body.every((l) => l.trim() === '') ? 0 : countBlank([...body].reverse()),
       });
@@ -186,4 +189,25 @@ export function render(content: string, target: Block): string[] {
       : lines.map((l) => (l === '' ? target.prefix.trimEnd() : target.prefix + l));
   const blank = target.kind === 'markdown' || target.prefix === '' ? '' : target.prefix.trimEnd();
   return [...Array(target.padTop).fill(blank), ...body, ...Array(target.padBottom).fill(blank)];
+}
+
+/**
+ * Why `content` cannot be written into `target` safely, or undefined when it can.
+ * A write must never change the meaning of the file around the block: no comment
+ * terminator that would end a block comment early, and nothing the parser would read
+ * as a marker or an unclosed fence (checked by parsing the rendered block back).
+ */
+export function unsafeContent(content: string, target: Block): string | undefined {
+  if (target.blockComment && content.includes('*/')) {
+    return 'the new text contains "*/", which would end the comment around this copy and turn the rest into code';
+  }
+  const [open, close] =
+    target.kind === 'markdown'
+      ? [`<!-- docsync:unit=${target.unit} -->`, '<!-- /docsync -->']
+      : [`// docsync:unit=${target.unit}`, '// /docsync'];
+  const back = parseFile(target.file, [open, ...render(content, target), close].join('\n'));
+  if (back.errors.length || back.blocks.length !== 1 || back.blocks[0].content !== normalize(content)) {
+    return 'the new text contains docsync markers or an unclosed code fence, so this copy would not read back the same';
+  }
+  return undefined;
 }
