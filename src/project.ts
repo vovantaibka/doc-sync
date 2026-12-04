@@ -1,11 +1,13 @@
 import { execFileSync } from 'node:child_process';
+import { homedir } from 'node:os';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { approvalsPath } from './approval.js';
 import { CONFIG_PATH, writeConfig, type Trust } from './config.js';
 import { SKILL, SKILL_PATH } from './guide.js';
 import { installHook } from './hook.js';
 
-function gitTopLevel(dir: string): string | undefined {
+export function gitTopLevel(dir: string): string | undefined {
   try {
     return execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
   } catch {
@@ -14,14 +16,26 @@ function gitTopLevel(dir: string): string | undefined {
 }
 
 /**
- * Like codegraph: use the nearest folder at or above `start` that has a .docsync/
- * directory, so the command works from any subfolder of a project.
+ * A folder is a docsync project when its .docsync/ holds a config or a lock. The
+ * per-user approvals folder (~/.docsync) is never one: otherwise anyone who approved a
+ * command would have their whole home folder taken as a project from any folder under it.
+ */
+export function isProject(dir: string): boolean {
+  const d = join(dir, '.docsync');
+  const fold = (p: string) => (process.platform === 'win32' || process.platform === 'darwin' ? resolve(p).toLowerCase() : resolve(p));
+  if ([dirname(approvalsPath()), join(homedir(), '.docsync')].some((a) => fold(a) === fold(d))) return false;
+  return existsSync(join(d, 'config.json')) || existsSync(join(d, 'lock.json'));
+}
+
+/**
+ * Like codegraph: use the nearest folder at or above `start` that is a docsync project,
+ * so the command works from any subfolder of a project.
  * Falls back to the git root, then to `start`.
  */
 export function findRoot(start: string): string {
   let dir = resolve(start);
   for (;;) {
-    if (existsSync(join(dir, '.docsync'))) return dir;
+    if (isProject(dir)) return dir;
     const parent = dirname(dir);
     if (parent === dir) break;
     dir = parent;
@@ -109,7 +123,10 @@ export interface InitOptions {
 export function initProject(root: string, opts: InitOptions): string[] {
   const done: string[] = [];
   if (existsSync(join(root, CONFIG_PATH)) && !opts.force) {
-    throw new Error(`${CONFIG_PATH} already exists in ${root} (use --force to overwrite)`);
+    throw new Error(
+      `${CONFIG_PATH} already exists in ${root} (use --force to overwrite it). ` +
+        'To add or refresh only the instructions for AI agents, run "docsync agents".',
+    );
   }
   writeConfig(root, { trust: opts.trust });
   done.push(`created ${CONFIG_PATH} (trust: ${opts.trust})`);

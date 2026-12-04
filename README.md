@@ -42,12 +42,18 @@ sudo apt update && sudo apt install -y git curl
 curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.3/install.sh | bash
 source ~/.bashrc
 nvm install --lts
+```
 
+Build và cài docsync:
+
+<!-- docsync:unit=build-install source -->
+```sh
 git clone https://github.com/vovantaibka/doc-sync.git && cd doc-sync
 npm install && npm pack
 npm install -g ./docsync-0.1.0.tgz
 docsync help
 ```
+<!-- /docsync -->
 
 Nếu bạn dùng Node cài bằng `apt` hoặc NodeSource và `npm install -g` báo `EACCES`, đừng dùng `sudo npm`. Hãy chuyển thư mục global về thư mục nhà:
 
@@ -62,12 +68,18 @@ Dùng [Homebrew](https://brew.sh) (hoặc nvm như trên Ubuntu). Git cũng có 
 
 ```sh
 brew install node git
+```
 
+Build và cài docsync:
+
+<!-- docsync:unit=build-install -->
+```sh
 git clone https://github.com/vovantaibka/doc-sync.git && cd doc-sync
 npm install && npm pack
 npm install -g ./docsync-0.1.0.tgz
 docsync help
 ```
+<!-- /docsync -->
 
 ### Bật cho một dự án (mọi nền tảng)
 
@@ -156,7 +168,7 @@ docsync dupes README.md docs/setup.md           # các đoạn lặp lại ở n
 
 `insert` và `mark` chọn kiểu comment theo đuôi file: `//` cho TS/JS/Go/Rust/..., `#` cho Python/Shell/YAML, `--` cho SQL/Lua, `/* */` cho CSS. Khi bọc dòng có sẵn, `mark` dùng lại kiểu comment của chính những dòng đó, kể cả dòng ` * ` của JSDoc. Muốn chọn kiểu khác thì thêm `--comment //|#|--|/*`. Trước khi ghi, hai lệnh này đọc lại kết quả. Nếu block mới không đọc lại được đúng như dự kiến (nằm trong một block khác, nằm trong code fence của Markdown, hoặc nội dung có `*/` mà đích là comment `/* */`), thì không ghi gì cả. Chèn bản sao vào file đã có bản sao khác của cùng unit thì key `file#n` trong lock được dịch theo.
 
-`dupes` so sánh từng dòng tài liệu: dòng Markdown, và dòng comment trong code. Nó bỏ qua ký tự comment và khoảng trắng, nên một đoạn README bị chép vào comment cũng được tìm ra. Mặc định một đoạn phải dài ít nhất 3 dòng và 60 ký tự (đổi bằng `--min-lines` và `--min-chars`). Truyền tên file để chỉ xem các đoạn có liên quan tới file đó. Lệnh luôn exit 0, vì có những đoạn được lặp lại có chủ đích.
+`dupes` so sánh từng dòng tài liệu: dòng Markdown, và dòng comment trong code. Nó bỏ qua ký tự comment và khoảng trắng, nên một đoạn README bị chép vào comment cũng được tìm ra. Mặc định một đoạn phải dài ít nhất 3 dòng và 60 ký tự (đổi bằng `--min-lines` và `--min-chars`). Truyền tên file để chỉ xem các đoạn có liên quan tới file đó. Marker đặt trong code fence của Markdown bị bỏ qua, nên một block phải bao trọn cả fence. Nếu đoạn lặp chiếm trọn một fence, `dupes` báo luôn các dòng của fence đó, để có thể `mark` ngay. Nếu đoạn lặp chỉ là một phần của fence, `dupes` ghi chú là cần tách fence ra trước. Lệnh luôn exit 0, vì có những đoạn được lặp lại có chủ đích.
 
 ## Mức trust: kiểm soát chặt hay tin tưởng hoàn toàn
 
@@ -186,8 +198,30 @@ Lệnh này nằm trong config của repo và chạy với quyền của bạn, 
 
 Mọi thay đổi docsync tự làm đều ghi vào `.docsync/history.jsonl`, kèm nội dung cũ. Xem bằng `docsync log` (thêm `--verbose` để xem chi tiết từng thay đổi).
 
+## Unit sinh từ lệnh
+
+Có những nội dung không nằm trong Markdown hay comment, mà do code in ra: output của `--help`, danh sách tùy chọn, một schema. Với những nội dung này, source của unit là **output của một lệnh**, khai báo trong `.docsync/config.json`:
+
+```json
+{
+  "trust": "balanced",
+  "units": { "cli-help": { "command": "node dist/src/cli.js help", "timeoutMs": 60000 } }
+}
+```
+
+Mọi marker của unit đó đều là bản sao. Không marker nào được đánh dấu `source`. Thêm bản sao bằng `docsync insert cli-help README.md:40`, hoặc nối một đoạn có sẵn bằng `docsync mark cli-help README.md:40-60`. Đoạn viết lại bằng lời khác hoặc là bản dịch thì dùng `--mode derived`. Khi output đổi, `check` báo bản exact là STALE và `sync` ghi lại. Bản derived được báo để người viết lại rồi `accept`.
+
+- **Duyệt lệnh**: giống rewriter, mỗi máy phải duyệt đúng lệnh cho từng unit bằng `docsync commands allow`, sau khi đã đọc lệnh bằng `docsync commands`. Lệnh đổi thì phải duyệt lại. Thu hồi bằng `docsync commands revoke`. Máy chưa duyệt không chạy lệnh mà so các bản sao với output đã lưu trong `lock.json` ở lần sync trước, kèm một cảnh báo. Vì vậy trong CI, hãy duyệt lệnh một cách tường minh trước khi `check`:
+  ```yaml
+  - run: npm ci && npm run build
+  - run: npx docsync commands allow && npx docsync check --format github
+  ```
+- **docsync không ghi vào source**: bản sao bị sửa tay được báo là "change what that command prints". Ở mức `auto`, bản sao đó bị trả về output của lệnh, và `promote` bị từ chối.
+- Lệnh chạy ở thư mục gốc của dự án, qua shell của hệ điều hành, với `NO_COLOR=1`. Mã màu ANSI được bỏ đi. Lệnh phải exit 0 và in ra ít nhất một dòng. Lệnh chạy ở mỗi `check` và `sync` (kể cả trong hook), nên hãy chọn lệnh nhanh, và lệnh phải phản ánh code hiện tại: nếu lệnh đọc từ `dist/` thì phải build trước.
+
 ## Lệnh
 
+<!-- docsync:unit=cli-help mode=derived -->
 ```sh
 docsync init [--trust strict|balanced|auto] [--hook] [--no-agents]
 docsync agents                              # hướng dẫn cho AI: đoạn trong CLAUDE.md/AGENTS.md + skill Claude Code
@@ -199,6 +233,7 @@ docsync promote <unit> <file>               # lấy một bản sao làm source 
 docsync watch                               # tự sync mỗi khi lưu file
 docsync hook install                        # git pre-commit: sync, stage các bản đã sửa, chặn commit nếu còn lệch
 docsync rewriter [allow|revoke]             # xem, duyệt hoặc thu hồi lệnh rewriter trên máy này
+docsync commands [allow [unit...]|revoke]   # xem, duyệt hoặc thu hồi các lệnh sinh unit trên máy này
 docsync graph [--format html|mermaid|json] [--out file] [--open]
 docsync log [--limit n] [--verbose]
 docsync list [--format text|json]
@@ -207,6 +242,7 @@ docsync insert <unit> <file>[:line] [--mode derived] [--comment //|#|--|/*]
 docsync mark <unit> <file>:<start>-<end> [--source] [--mode derived]
 docsync dupes [file...] [--min-lines n] [--min-chars n] [--format text|json]
 ```
+<!-- /docsync -->
 
 ## Visualize quan hệ giữa các tài liệu
 

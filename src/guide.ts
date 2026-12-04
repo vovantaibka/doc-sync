@@ -37,6 +37,9 @@ usage, API contracts, limits, error codes.
    \`docsync mark <unit> <file>:<start>-<end>\`. If it is an exact copy that differs from the
    source, the next \`docsync sync\` replaces it with the source text (the old text is kept
    in \`docsync log\`). Use \`--mode derived\` to keep its own wording.
+5. Markers cannot go inside a Markdown code fence: a block holds whole fences. When only part
+   of a fence is shared (say the build commands after platform-specific setup), split it into
+   two fences first, then mark the shared one, fence lines included.
 
 Unit ids are short, lowercase and named after the content, not the file: \`install\`,
 \`env-vars\`, \`node-version\`, \`api-auth-header\`. Allowed characters: letters, digits, \`.\`,
@@ -66,6 +69,13 @@ change to one fact touches only what depends on it.
 - After editing a source, run \`docsync sync\` to update the copies.
 - Do not delete, rename or move markers unless you were asked to. To remove a copy, delete the
   whole block, both markers included.
+- Some units are generated: \`docsync show <unit>\` gives their source as \`$ <command>\` (set in
+  \`.docsync/config.json\`, for example a CLI's help output). Their copies follow what the command
+  prints, so change the code that produces the text, rebuild if the command needs it, then run
+  \`docsync sync\`. Never put \`source\` on a marker of a generated unit.
+- To document something the code already prints (\`--help\`, a schema, a list of options), prefer
+  a generated unit over a hand-written copy: ask the user before adding a command to the config,
+  since every machine has to approve it.
 
 ## Before you finish
 

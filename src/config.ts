@@ -17,10 +17,20 @@ export interface RewriterConfig {
   timeoutMs?: number;
 }
 
+export interface UnitConfig {
+  trust?: Trust;
+  /**
+   * Shell command whose output is the unit's source (e.g. a CLI's --help). Every marker
+   * of the unit is then a copy. Runs only after "docsync commands allow" on this machine.
+   */
+  command?: string;
+  timeoutMs?: number;
+}
+
 export interface Config {
   trust: Trust;
-  /** Per-unit trust overrides. */
-  units?: Record<string, { trust?: Trust }>;
+  /** Per-unit settings. */
+  units?: Record<string, UnitConfig>;
   rewriter?: RewriterConfig;
 }
 
@@ -38,6 +48,12 @@ export function readConfig(root: string): Config {
   if (!isTrust(trust)) throw new Error(`${CONFIG_PATH}: trust must be one of ${TRUST_LEVELS.join(', ')}`);
   for (const [id, u] of Object.entries(raw.units ?? {})) {
     if (u.trust !== undefined && !isTrust(u.trust)) throw new Error(`${CONFIG_PATH}: units.${id}.trust is invalid`);
+    if (u.command !== undefined && (typeof u.command !== 'string' || u.command.trim() === '')) {
+      throw new Error(`${CONFIG_PATH}: units.${id}.command must be a non-empty string`);
+    }
+    if (u.timeoutMs !== undefined && !(typeof u.timeoutMs === 'number' && u.timeoutMs > 0)) {
+      throw new Error(`${CONFIG_PATH}: units.${id}.timeoutMs must be a positive number`);
+    }
   }
   if (raw.rewriter && typeof raw.rewriter.command !== 'string') {
     throw new Error(`${CONFIG_PATH}: rewriter.command must be a string`);

@@ -3,12 +3,12 @@ import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { FAILING, isClean, where, type Report, type UnitReport } from './analyze.js';
-import { approvalsPath, approveRewriter, isRewriterApproved, revokeRewriter } from './approval.js';
+import { approvalsPath, approveCommands, approveRewriter, isCommandApproved, isRewriterApproved, revokeCommands, revokeRewriter } from './approval.js';
 import { isTrust, readConfig, TRUST_LEVELS, type Trust } from './config.js';
 import { COMMENT_STYLES, insert, mark, type AuthorResult, type CommentStyle } from './author.js';
 import { findDupes, type DupeGroup } from './dupes.js';
 import { GUIDE } from './guide.js';
-import { findRoot, initProject, initRoot, writeAgentInstructions } from './project.js';
+import { findRoot, gitTopLevel, initProject, initRoot, isProject, writeAgentInstructions } from './project.js';
 import { ARROW_MODES, buildGraph, LAYOUT_MODES, toHtml, toMermaid, type ArrowMode, type LayoutMode } from './graph.js';
 import { readHistory } from './history.js';
 import { installHook, runHook, uninstallHook } from './hook.js';
@@ -34,13 +34,16 @@ Usage:
   docsync hook install|uninstall|run           Git pre-commit hook: sync, stage the fixes, block if still out of sync
   docsync rewriter [allow|revoke]              Show the rewriter command, or approve/revoke it on this machine.
                                                It only runs after "allow", and again after every change to it.
+  docsync commands [allow [unit...]|revoke]   Show, approve or revoke the commands that generate units
+                                               ("units": {"<id>": {"command": "..."}} in .docsync/config.json).
+                                               Their output is the unit's source; they run only after "allow".
   docsync graph [--format html|mermaid|json] [--out file] [--open]
                 [--arrows depends|flow] [--layout layered|force]
                                                Visualize which files share which content.
                                                Arrows: "depends" (default) points copy → unit → source,
                                                "flow" follows the content source → unit → copy.
                                                Layout: initial automatic arrangement of the HTML page.
-  docsync log [--limit n]                      What docsync changed, with the text it replaced
+  docsync log [--limit n] [--verbose]          What docsync changed, with the text it replaced
   docsync list [--format text|json]            List units and where they appear
   docsync show <unit> [--format text|json]     Print a unit's source text and where its copies are
   docsync insert <unit> <file>[:line] [--mode derived] [--comment //|#|--|/*]
@@ -49,7 +52,7 @@ Usage:
   docsync mark <unit> <file>:<start>-<end> [--source] [--mode derived] [--comment ...]
                                                Wrap existing lines in markers: a new unit's source
                                                (--source), or a copy of an existing unit
-  docsync dupes [file...] [--min-lines n] [--format text|json]
+  docsync dupes [file...] [--min-lines n] [--min-chars n] [--format text|json]
                                                Passages repeated in several places without markers
                                                (only those touching the given files, if any)
 
@@ -143,7 +146,7 @@ function unitJson(u: UnitReport, text: boolean): unknown {
   return {
     unit: u.unit,
     trust: u.trust,
-    source: u.source && { location: where(u.source), file: u.source.file, line: u.source.startLine },
+    source: u.source && (u.source.command !== undefined ? { location: where(u.source), command: u.source.command } : { location: where(u.source), file: u.source.file, line: u.source.startLine }),
     ...(text ? { content: u.source?.content } : { summary: firstLine }),
     copies: u.occurrences.map((o) => ({ location: where(o.block), file: o.block.file, line: o.block.startLine, mode: o.block.mode, status: o.status })),
     errors: u.errors,
@@ -175,7 +178,10 @@ function printDupes(groups: DupeGroup[]): void {
   for (const g of groups) {
     const first = g.preview.split('\n')[0];
     console.log(`${g.lines} line(s) repeated: ${first.length > 70 ? first.slice(0, 67) + '...' : first}`);
-    for (const s of g.spans) console.log(`    ${s.file}:${s.startLine}-${s.endLine}`);
+    for (const s of g.spans) {
+      const note = s.fence ? `  (part of the code fence at ${s.fence.startLine}-${s.fence.endLine}: split the fence first)` : '';
+      console.log(`    ${s.file}:${s.startLine}-${s.endLine}${note}`);
+    }
   }
   console.log(`\n${groups.length} repeated passage(s). Link one with "docsync mark <unit> <file>:<start>-<end> --source",`);
   console.log('then the others with "docsync mark <unit> <file>:<start>-<end>" (or leave them if the repetition is meant).');
@@ -236,6 +242,12 @@ function main(argv: string[]): number | 'keep-alive' {
   if (!cmd || flags.has('help') || cmd === 'help') {
     console.log(HELP);
     return cmd ? 0 : 1;
+  }
+
+  // Outside a project and outside git, the root would be this folder and every file below
+  // it would be scanned (and, for sync, written): refuse instead of walking a home folder.
+  if (cmd !== 'init' && cmd !== 'guide' && str('root') === undefined && !isProject(root) && !gitTopLevel(root)) {
+    throw new Error(`no docsync project here: no .docsync/ in ${root} or above, and not inside a git repository. Run "docsync init" first, or pass --root <dir>.`);
   }
 
   switch (cmd) {
@@ -404,6 +416,35 @@ function main(argv: string[]): number | 'keep-alive' {
       }
       const ok = isRewriterApproved(root, command);
       console.log(`rewriter: ${command}\nstatus:   ${ok ? 'approved on this machine' : 'NOT approved; read the command, then run "docsync rewriter allow"'}`);
+      return 0;
+    }
+    case 'commands': {
+      const [sub, ...units] = rest;
+      if (sub === 'revoke') {
+        const n = revokeCommands(root);
+        console.log(n ? `revoked ${n} command approval(s) for ${root}` : 'no command approvals for this project');
+        return 0;
+      }
+      if (sub !== undefined && sub !== 'allow') throw new Error('usage: docsync commands [allow [unit...]|revoke]');
+      const all = Object.entries(readConfig(root).units ?? {}).filter(([, u]) => u.command !== undefined) as [string, { command: string }][];
+      if (all.length === 0) {
+        console.log('no unit in .docsync/config.json is generated by a command ("units": { "<id>": { "command": "..." } })');
+        return sub === 'allow' ? 1 : 0;
+      }
+      if (sub === 'allow') {
+        const unknown = units.filter((id) => !all.some(([u]) => u === id));
+        if (unknown.length) throw new Error(`no command configured for: ${unknown.join(', ')}`);
+        const picked = all.filter(([u]) => units.length === 0 || units.includes(u));
+        approveCommands(root, Object.fromEntries(picked.map(([u, c]) => [u, c.command])));
+        console.log(`approved on this machine (stored in ${approvalsPath()}):`);
+        for (const [u, c] of picked) console.log(`  ${u}: ${c.command}`);
+        console.log('They run with your permissions on every check and sync. A changed command needs approval again.');
+        return 0;
+      }
+      for (const [u, c] of all) {
+        console.log(`${u}: ${c.command}
+  ${isCommandApproved(root, u, c.command) ? 'approved on this machine' : 'NOT approved; read it, then run "docsync commands allow"'}`);
+      }
       return 0;
     }
     case 'graph': {

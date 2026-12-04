@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "units": {
+    "build-install": {
+      "source": "README.md#0",
+      "sourceHash": "80b0ed85bd2d",
+      "sourceText": "```sh\ngit clone https://github.com/vovantaibka/doc-sync.git && cd doc-sync\nnpm install && npm pack\nnpm install -g ./docsync-0.1.0.tgz\ndocsync help\n```",
+      "occurrences": {
+        "README.md#1": {
+          "hash": "80b0ed85bd2d",
+          "syncedWith": "80b0ed85bd2d"
+        }
+      }
+    },
+    "cli-help": {
+      "source": ".docsync/config.json#0",
+      "sourceHash": "a6f6d8a4d596",
+      "sourceText": "docsync - keep duplicated docs (Markdown + code comments) in sync\n\nUsage:\n  docsync init [--trust strict|balanced|auto] [--hook] [--no-agents]\n                                               Set up docsync in this project (like \"codegraph init\"):\n                                               .docsync/config.json, instructions for AI agents that\n                                               write docs (CLAUDE.md/AGENTS.md section + Claude Code\n                                               skill; skip with --no-agents) and the git hook (--hook)\n  docsync agents                               Add or refresh the AI agent instructions only\n                                               (CLAUDE.md/AGENTS.md section + Claude Code skill)\n  docsync guide                                How to write docs in a docsync project (for AI agents)\n  docsync check [--format text|json|github]    Report copies that are out of sync (exit 1 if any)\n  docsync sync [--dry-run] [--yes] [--force]   Fix what the trust level allows; --yes approves strict units\n  docsync accept <unit> [file[#n]]             Mark derived copies as reviewed against the current source\n  docsync promote <unit> <file[#n]>            Make a copy the new source content, then sync the rest\n  docsync watch                                Sync on every file change (strict units are only reported)\n  docsync hook install|uninstall|run           Git pre-commit hook: sync, stage the fixes, block if still out of sync\n  docsync rewriter [allow|revoke]              Show the rewriter command, or approve/revoke it on this machine.\n                                               It only runs after \"allow\", and again after every change to it.\n  docsync commands [allow [unit...]|revoke]   Show, approve or revoke the commands that generate units\n                                               (\"units\": {\"<id>\": {\"command\": \"...\"}} in .docsync/config.json).\n                                               Their output is the unit's source; they run only after \"allow\".\n  docsync graph [--format html|mermaid|json] [--out file] [--open]\n                [--arrows depends|flow] [--layout layered|force]\n                                               Visualize which files share which content.\n                                               Arrows: \"depends\" (default) points copy → unit → source,\n                                               \"flow\" follows the content source → unit → copy.\n                                               Layout: initial automatic arrangement of the HTML page.\n  docsync log [--limit n] [--verbose]          What docsync changed, with the text it replaced\n  docsync list [--format text|json]            List units and where they appear\n  docsync show <unit> [--format text|json]     Print a unit's source text and where its copies are\n  docsync insert <unit> <file>[:line] [--mode derived] [--comment //|#|--|/*]\n                                               Insert a linked copy of a unit before that line\n                                               (end of file without a line), markers included\n  docsync mark <unit> <file>:<start>-<end> [--source] [--mode derived] [--comment ...]\n                                               Wrap existing lines in markers: a new unit's source\n                                               (--source), or a copy of an existing unit\n  docsync dupes [file...] [--min-lines n] [--min-chars n] [--format text|json]\n                                               Passages repeated in several places without markers\n                                               (only those touching the given files, if any)\n\nOptions:\n  --root <dir>      Project root (default: nearest folder with .docsync/, else the git root)\n  --trust <level>   Make this run stricter than configured (it can never loosen the configured level)\n\nTrust levels:\n  strict    nothing is written without --yes; check also fails when a copy disappears\n  balanced  stale exact copies are rewritten; everything else needs a person (default)\n  auto      edited copies are promoted, the source wins conflicts, derived copies go through the rewriter\n\nMarkers:\n  Markdown:  <!-- docsync:unit=install source trust=strict -->  ...  <!-- /docsync -->\n  Code:      // docsync:unit=install mode=derived               ...  // /docsync",
+      "occurrences": {
+        "README.md#0": {
+          "hash": "4924ac4b45ff",
+          "syncedWith": "a6f6d8a4d596"
+        }
+      }
+    }
+  }
+}

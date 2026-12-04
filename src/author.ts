@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { keyOf, where, type OccReport, type UnitReport } from './analyze.js';
 import { readLock, writeLock } from './lock.js';
-import { kindOf, parseFile, type Block, type Mode } from './parse.js';
+import { fenceRanges, kindOf, parseFile, type Block, type Mode } from './parse.js';
 import { hasExt } from './scan.js';
 import { check } from './sync.js';
 import { hash, normalize } from './util.js';
@@ -236,6 +236,16 @@ export function mark(root: string, unit: string, spec: string, opts: MarkOptions
 
   const t = readTarget(root, file, false);
   if (line < 1 || last < line || last > t.lines.length) throw new Error(`${file} has ${t.lines.length} line(s); bad range ${line}-${last}`);
+  if (kindOf(file) === 'markdown') {
+    // docsync ignores markers inside a code fence, so a block must hold whole fences.
+    const f = fenceRanges(t.lines.join('\n')).find((x) => line <= x.end && last >= x.start && !(line <= x.start && last >= x.end));
+    if (f) {
+      throw new Error(
+        `lines ${line}-${last} cut through the code fence at ${file}:${f.start}-${f.end}, and docsync ignores markers inside a fence. ` +
+          `Mark the whole fence (${file}:${f.start}-${f.end}), or split it so the shared lines have a fence of their own.`,
+      );
+    }
+  }
   const body = t.lines.slice(line - 1, last);
   const first = body.find((l) => l.trim() !== '') ?? '';
   const indent = /^\s*/.exec(first)![0];

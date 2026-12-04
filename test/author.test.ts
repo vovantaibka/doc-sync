@@ -179,6 +179,23 @@ describe('dupes', () => {
     assert.equal(findDupes(root, { files: ['src/a.ts'] }).length, 1);
   });
 
+  it('code fences: a whole shared fence is widened to its fence lines, a partial one is flagged', () => {
+    const cmds = 'git clone https://example.com/tool.git && cd tool\nnpm install && npm pack\nnpm install -g ./tool-0.1.0.tgz';
+    const root = project({
+      'a.md': `# A\n\n\`\`\`sh\n${cmds}\n\`\`\`\n`,
+      'b.md': `# B\n\n\`\`\`sh\nbrew install node\n\n${cmds}\n\`\`\`\n`,
+    });
+    const [g] = findDupes(root);
+    assert.deepEqual(g.spans, [
+      { file: 'a.md', startLine: 3, endLine: 7 },
+      { file: 'b.md', startLine: 6, endLine: 8, fence: { startLine: 3, endLine: 9 } },
+    ]);
+    // The widened span can be marked as reported; the partial one explains how to fix it.
+    mark(root, 'build', 'a.md:3-7', { source: true });
+    assert.throws(() => mark(root, 'build', 'b.md:6-8'), /cut through the code fence at b\.md:3-9.*split it/);
+    assert.match(read(root, 'b.md'), /^# B\n\n```sh\nbrew/, 'nothing written');
+  });
+
   it('ignores text inside markers, code and C preprocessor lines', () => {
     const root = project({
       'README.md': `<!-- docsync:unit=p source -->\n${para}\n<!-- /docsync -->\n`,

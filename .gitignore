@@ -1,3 +1,6 @@
 node_modules/
 dist/
 *.tgz
+
+# Claude Code personal settings (the shared .claude/skills/ is committed)
+.claude/settings.local.json

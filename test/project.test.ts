@@ -1,5 +1,5 @@
 import { strict as assert } from 'node:assert';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -22,8 +22,42 @@ describe('project setup', () => {
   it('finds the nearest folder with .docsync from a subfolder', () => {
     const root = tmp();
     mkdirSync(join(root, '.docsync'));
+    writeFileSync(join(root, '.docsync/config.json'), '{"trust":"balanced"}\n');
     mkdirSync(join(root, 'src/deep'), { recursive: true });
     same(findRoot(join(root, 'src/deep')), root);
+  });
+
+  it('the CLI refuses to run outside a project and outside git, except init and guide', () => {
+    const dir = tmp();
+    const cli = (...args: string[]) => spawnSync(process.execPath, [join(process.cwd(), 'dist/src/cli.js'), ...args], { cwd: dir, encoding: 'utf8' });
+    for (const cmd of ['list', 'sync', 'dupes']) {
+      const r = cli(cmd);
+      assert.equal(r.status, 2, cmd);
+      assert.match(r.stderr, /no docsync project here/);
+    }
+    assert.equal(cli('guide').status, 0);
+    assert.equal(cli('init', '--no-agents').status, 0);
+    assert.equal(cli('list').status, 0, 'works once initialised');
+  });
+
+  it('never takes the approvals folder (~/.docsync) or an empty .docsync for a project', () => {
+    const home = tmp();
+    const saved = process.env.DOCSYNC_HOME;
+    process.env.DOCSYNC_HOME = join(home, '.docsync');
+    try {
+      mkdirSync(join(home, '.docsync'));
+      // Even a config.json there does not make the home folder a project.
+      writeFileSync(join(home, '.docsync/approved-rewriters.json'), '{"version":1,"rewriters":{}}\n');
+      writeFileSync(join(home, '.docsync/config.json'), '{}\n');
+      const inner = join(home, 'work/notes');
+      mkdirSync(join(inner, '.docsync'), { recursive: true }); // empty: not a project either
+      const r = findRoot(inner);
+      assert.notEqual(realpathSync(r).toLowerCase(), realpathSync(home).toLowerCase());
+      same(r, inner);
+    } finally {
+      if (saved === undefined) delete process.env.DOCSYNC_HOME;
+      else process.env.DOCSYNC_HOME = saved;
+    }
   });
 
   it('falls back to the git root', () => {

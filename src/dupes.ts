@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { commentStyle } from './author.js';
-import { kindOf, parseFile } from './parse.js';
+import { fenceRanges, kindOf, parseFile } from './parse.js';
 import { listFiles } from './scan.js';
 import { hash } from './util.js';
 
@@ -10,6 +10,12 @@ export interface Span {
   file: string;
   startLine: number;
   endLine: number;
+  /**
+   * The span is only part of a Markdown code fence, where docsync ignores markers:
+   * split the fence (or mark all of it) before linking. A span that covers a whole
+   * fence's text is widened to the fence lines instead, so it can be marked as given.
+   */
+  fence?: { startLine: number; endLine: number };
 }
 
 /** Passages that appear in several places without docsync markers. */
@@ -34,6 +40,13 @@ interface Entry {
   line: number;
   /** Lines with the same seg are contiguous text (no code or blank line in between). */
   seg: number;
+  /** Index into the file's fences when the line is inside a Markdown code fence. */
+  fence?: number;
+}
+
+interface FileDoc {
+  entries: Entry[];
+  fences: { start: number; end: number }[];
 }
 
 const LEADS: Record<string, RegExp> = {
@@ -56,13 +69,18 @@ function meaningful(norm: string): boolean {
 }
 
 /** Lines of documentation in a file, outside docsync blocks, normalized for comparison. */
-function entries(file: string, text: string): Entry[] {
+function entries(file: string, text: string): FileDoc {
   const kind = kindOf(file);
   const CODE_LEAD = codeLead(file);
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
   const inBlock = new Set<number>();
   for (const b of parseFile(file, text).blocks) for (let l = b.startLine; l <= b.endLine; l++) inBlock.add(l);
 
+  const fences = kind === 'markdown' ? fenceRanges(text) : [];
+  const fenceOf = (line: number) => {
+    const i = fences.findIndex((f) => line > f.start && line < f.end);
+    return i < 0 ? undefined : i;
+  };
   const out: Entry[] = [];
   let seg = 0;
   let open = false;
@@ -97,10 +115,10 @@ function entries(file: string, text: string): Entry[] {
     }
     norm = norm.replace(/\s+/g, ' ');
     if (!meaningful(norm)) continue; // e.g. "---", "|---|", a lone "}" in a comment
-    out.push({ norm, line: i + 1, seg });
+    out.push({ norm, line: i + 1, seg, fence: fenceOf(i + 1) });
     open = true;
   }
-  return out;
+  return { entries: out, fences };
 }
 
 /**
@@ -112,6 +130,7 @@ export function findDupes(root: string, opts: DupesOptions = {}): DupeGroup[] {
   const minLines = Math.max(1, opts.minLines ?? 3);
   const minChars = opts.minChars ?? 60;
   const perFile = new Map<string, Entry[]>();
+  const fencesOf = new Map<string, FileDoc['fences']>();
   for (const file of listFiles(root)) {
     let text: string;
     try {
@@ -119,8 +138,11 @@ export function findDupes(root: string, opts: DupesOptions = {}): DupeGroup[] {
     } catch {
       continue;
     }
-    const e = entries(file, text);
-    if (e.length >= minLines) perFile.set(file, e);
+    const doc = entries(file, text);
+    if (doc.entries.length >= minLines) {
+      perFile.set(file, doc.entries);
+      fencesOf.set(file, doc.fences);
+    }
   }
 
   // Every window of minLines contiguous lines, keyed by its text.
@@ -184,7 +206,18 @@ export function findDupes(root: string, opts: DupesOptions = {}): DupeGroup[] {
     const out = ids.map((id) => {
       const s = spans[id];
       const list = perFile.get(s.file)!;
-      return { file: s.file, startLine: list[s.from].line, endLine: list[s.to].line, from: s.from, to: s.to };
+      const span = { file: s.file, startLine: list[s.from].line, endLine: list[s.to].line, from: s.from, to: s.to } as Span & {
+        from: number;
+        to: number;
+      };
+      const fi = list[s.from].fence;
+      if (fi !== undefined) {
+        const f = fencesOf.get(s.file)![fi];
+        const inFence = list.filter((e) => e.fence === fi).length;
+        if (s.to - s.from + 1 === inFence) [span.startLine, span.endLine] = [f.start, f.end];
+        else span.fence = { startLine: f.start, endLine: f.end };
+      }
+      return span;
     });
     if (wanted && !out.some((s) => wanted.some((w) => fold(w) === fold(s.file)))) continue;
     out.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.startLine - b.startLine));
@@ -192,7 +225,7 @@ export function findDupes(root: string, opts: DupesOptions = {}): DupeGroup[] {
     const short = out.reduce((a, b) => (b.to - b.from < a.to - a.from ? b : a));
     const text = perFile.get(short.file)!.slice(short.from, short.to + 1).map((e) => e.norm);
     result.push({
-      spans: out.map(({ file, startLine, endLine }) => ({ file, startLine, endLine })),
+      spans: out.map(({ file, startLine, endLine, fence }) => ({ file, startLine, endLine, ...(fence ? { fence } : {}) })),
       preview: text.join('\n'),
       lines: text.length,
     });
