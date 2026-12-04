@@ -73,10 +73,10 @@ docsync help
 
 ```sh
 cd <dự án>
-docsync init --hook --agents      # thêm --trust strict|balanced|auto nếu cần
+docsync init --hook               # thêm --trust strict|balanced|auto nếu cần
 ```
 
-`init` tạo `.docsync/config.json` và `.docsync/.gitignore`. Cờ `--hook` cài git pre-commit hook. Cờ `--agents` thêm vào `CLAUDE.md` (hoặc `AGENTS.md` nếu dự án đã có file này) một đoạn hướng dẫn cho AI agent: sửa ở bản source, không sửa bản sao, và chạy `docsync check` trước khi xong việc. Chạy lại `docsync agents` để cập nhật đoạn này.
+`init` tạo `.docsync/config.json` và `.docsync/.gitignore`. `init` cũng cài sẵn hướng dẫn cho AI agent viết tài liệu, vì phần lớn tài liệu bây giờ được viết cùng AI (xem [Viết tài liệu cùng AI agent](#viết-tài-liệu-cùng-ai-agent)). Nếu dự án không dùng AI agent, thêm `--no-agents` để bỏ qua bước này. Cờ `--hook` cài git pre-commit hook.
 
 Giống codegraph, mọi lệnh đều chạy được từ thư mục con: docsync tìm thư mục gần nhất phía trên có `.docsync/`, nếu không có thì dùng thư mục gốc của git.
 
@@ -130,6 +130,34 @@ docsync không bao giờ ghi một nội dung làm đổi nghĩa file xung quanh
 | `mode=derived` | Bản diễn đạt lại. Người sửa tay rồi `accept`, hoặc để rewriter làm ở mức `auto` |
 | `trust=strict\|balanced\|auto` | Chỉ đặt trên marker `source`: cố định mức trust cho riêng unit này |
 
+## Viết tài liệu cùng AI agent
+
+Nếu không được hướng dẫn, AI agent thường copy-paste một đoạn tài liệu sang chỗ khác mà không gắn marker, hoặc tự gõ marker sai cú pháp comment. docsync xử lý chuyện này ở hai lớp.
+
+**Hướng dẫn.** `docsync init` cài sẵn phần này (bỏ qua bằng `--no-agents`). Với dự án đã chạy `init` từ trước, chạy `docsync agents`. Phần hướng dẫn gồm:
+
+- Một đoạn ngắn trong `CLAUDE.md`, hoặc `AGENTS.md` nếu dự án đã có file này. Đoạn này dặn agent ba việc: tra unit có sẵn trước khi viết, sửa ở source, và chạy `dupes` rồi `check` trước khi xong việc.
+- Skill `.claude/skills/docsync/SKILL.md` cho Claude Code, chỉ cài khi dự án dùng `CLAUDE.md` hoặc có thư mục `.claude/`. Claude Code tự nạp skill này khi viết hoặc sửa tài liệu.
+- Bản đầy đủ của hướng dẫn: `docsync guide` in ra cho mọi agent đọc được. Hướng dẫn nói rõ chỗ nào nên làm source, khi nào dùng `exact` và khi nào dùng `derived`, và cách đặt tên unit.
+
+Chạy lại `docsync agents` sau khi cập nhật docsync để làm mới cả hai file.
+
+**Công cụ để agent không phải tự gõ marker:**
+
+```sh
+docsync list --format json                      # các unit đang có, source ở đâu, dòng đầu nội dung
+docsync show install                            # nội dung source và các bản sao của một unit
+docsync insert install src/cli.ts:12            # chèn bản sao exact trước dòng 12, đúng cú pháp comment của file
+docsync insert install docs/vi.md --mode derived  # bản diễn đạt lại: sửa lời rồi "docsync accept"
+docsync mark install README.md:20-24 --source   # biến các dòng có sẵn thành source của unit mới
+docsync mark install docs/setup.md:3-7          # nối một đoạn đang lặp lại thành bản sao của unit
+docsync dupes README.md docs/setup.md           # các đoạn lặp lại ở nhiều nơi mà chưa có marker
+```
+
+`insert` và `mark` chọn kiểu comment theo đuôi file: `//` cho TS/JS/Go/Rust/..., `#` cho Python/Shell/YAML, `--` cho SQL/Lua, `/* */` cho CSS. Khi bọc dòng có sẵn, `mark` dùng lại kiểu comment của chính những dòng đó, kể cả dòng ` * ` của JSDoc. Muốn chọn kiểu khác thì thêm `--comment //|#|--|/*`. Trước khi ghi, hai lệnh này đọc lại kết quả. Nếu block mới không đọc lại được đúng như dự kiến (nằm trong một block khác, nằm trong code fence của Markdown, hoặc nội dung có `*/` mà đích là comment `/* */`), thì không ghi gì cả. Chèn bản sao vào file đã có bản sao khác của cùng unit thì key `file#n` trong lock được dịch theo.
+
+`dupes` so sánh từng dòng tài liệu: dòng Markdown, và dòng comment trong code. Nó bỏ qua ký tự comment và khoảng trắng, nên một đoạn README bị chép vào comment cũng được tìm ra. Mặc định một đoạn phải dài ít nhất 3 dòng và 60 ký tự (đổi bằng `--min-lines` và `--min-chars`). Truyền tên file để chỉ xem các đoạn có liên quan tới file đó. Lệnh luôn exit 0, vì có những đoạn được lặp lại có chủ đích.
+
 ## Mức trust: kiểm soát chặt hay tin tưởng hoàn toàn
 
 Đặt trong `.docsync/config.json` (tạo bằng `docsync init --trust <mức>`):
@@ -161,7 +189,9 @@ Mọi thay đổi docsync tự làm đều ghi vào `.docsync/history.jsonl`, k�
 ## Lệnh
 
 ```sh
-docsync init [--trust strict|balanced|auto]
+docsync init [--trust strict|balanced|auto] [--hook] [--no-agents]
+docsync agents                              # hướng dẫn cho AI: đoạn trong CLAUDE.md/AGENTS.md + skill Claude Code
+docsync guide                               # in hướng dẫn viết tài liệu cho AI agent
 docsync check [--format text|json|github]   # exit 1 nếu còn lệch (dùng trong CI)
 docsync sync [--dry-run] [--yes] [--force]  # sửa những gì mức trust cho phép; --yes duyệt unit strict
 docsync accept <unit> [file#n]              # xác nhận bản derived đã được sửa theo source
@@ -171,7 +201,11 @@ docsync hook install                        # git pre-commit: sync, stage các b
 docsync rewriter [allow|revoke]             # xem, duyệt hoặc thu hồi lệnh rewriter trên máy này
 docsync graph [--format html|mermaid|json] [--out file] [--open]
 docsync log [--limit n] [--verbose]
-docsync list
+docsync list [--format text|json]
+docsync show <unit> [--format text|json]    # nội dung source và nơi có bản sao
+docsync insert <unit> <file>[:line] [--mode derived] [--comment //|#|--|/*]
+docsync mark <unit> <file>:<start>-<end> [--source] [--mode derived]
+docsync dupes [file...] [--min-lines n] [--min-chars n] [--format text|json]
 ```
 
 ## Visualize quan hệ giữa các tài liệu

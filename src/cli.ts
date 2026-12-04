@@ -1,11 +1,14 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import { FAILING, isClean, where, type Report } from './analyze.js';
+import { FAILING, isClean, where, type Report, type UnitReport } from './analyze.js';
 import { approvalsPath, approveRewriter, isRewriterApproved, revokeRewriter } from './approval.js';
 import { isTrust, readConfig, TRUST_LEVELS, type Trust } from './config.js';
-import { findRoot, initProject, initRoot, writeAgentSection } from './project.js';
+import { COMMENT_STYLES, insert, mark, type AuthorResult, type CommentStyle } from './author.js';
+import { findDupes, type DupeGroup } from './dupes.js';
+import { GUIDE } from './guide.js';
+import { findRoot, initProject, initRoot, writeAgentInstructions } from './project.js';
 import { ARROW_MODES, buildGraph, LAYOUT_MODES, toHtml, toMermaid, type ArrowMode, type LayoutMode } from './graph.js';
 import { readHistory } from './history.js';
 import { installHook, runHook, uninstallHook } from './hook.js';
@@ -15,11 +18,14 @@ import { watch } from './watch.js';
 const HELP = `docsync - keep duplicated docs (Markdown + code comments) in sync
 
 Usage:
-  docsync init [--trust strict|balanced|auto] [--hook] [--agents]
+  docsync init [--trust strict|balanced|auto] [--hook] [--no-agents]
                                                Set up docsync in this project (like "codegraph init"):
-                                               .docsync/config.json, plus the git hook (--hook) and
-                                               instructions for AI agents in CLAUDE.md/AGENTS.md (--agents)
+                                               .docsync/config.json, instructions for AI agents that
+                                               write docs (CLAUDE.md/AGENTS.md section + Claude Code
+                                               skill; skip with --no-agents) and the git hook (--hook)
   docsync agents                               Add or refresh the AI agent instructions only
+                                               (CLAUDE.md/AGENTS.md section + Claude Code skill)
+  docsync guide                                How to write docs in a docsync project (for AI agents)
   docsync check [--format text|json|github]    Report copies that are out of sync (exit 1 if any)
   docsync sync [--dry-run] [--yes] [--force]   Fix what the trust level allows; --yes approves strict units
   docsync accept <unit> [file[#n]]             Mark derived copies as reviewed against the current source
@@ -35,7 +41,17 @@ Usage:
                                                "flow" follows the content source → unit → copy.
                                                Layout: initial automatic arrangement of the HTML page.
   docsync log [--limit n]                      What docsync changed, with the text it replaced
-  docsync list                                 List units and where they appear
+  docsync list [--format text|json]            List units and where they appear
+  docsync show <unit> [--format text|json]     Print a unit's source text and where its copies are
+  docsync insert <unit> <file>[:line] [--mode derived] [--comment //|#|--|/*]
+                                               Insert a linked copy of a unit before that line
+                                               (end of file without a line), markers included
+  docsync mark <unit> <file>:<start>-<end> [--source] [--mode derived] [--comment ...]
+                                               Wrap existing lines in markers: a new unit's source
+                                               (--source), or a copy of an existing unit
+  docsync dupes [file...] [--min-lines n] [--format text|json]
+                                               Passages repeated in several places without markers
+                                               (only those touching the given files, if any)
 
 Options:
   --root <dir>      Project root (default: nearest folder with .docsync/, else the git root)
@@ -121,6 +137,50 @@ function toJson(r: Report): unknown {
   };
 }
 
+/** One unit for list/show --format json; `text` adds the full source content. */
+function unitJson(u: UnitReport, text: boolean): unknown {
+  const firstLine = u.source?.content.split('\n').find((l) => l.trim() !== '');
+  return {
+    unit: u.unit,
+    trust: u.trust,
+    source: u.source && { location: where(u.source), file: u.source.file, line: u.source.startLine },
+    ...(text ? { content: u.source?.content } : { summary: firstLine }),
+    copies: u.occurrences.map((o) => ({ location: where(o.block), file: o.block.file, line: o.block.startLine, mode: o.block.mode, status: o.status })),
+    errors: u.errors,
+  };
+}
+
+function printAuthor(cmd: string, unit: string, res: AuthorResult): void {
+  const at = `${res.block.file}:${res.block.startLine}`;
+  if (cmd === 'insert') console.log(`inserted ${res.block.mode ?? 'exact'} copy of ${unit} at ${at}`);
+  else console.log(`marked ${res.block.isSource ? 'source' : `${res.block.mode} copy`} of ${unit} at ${at}`);
+  if (res.invisible) {
+    console.log('warning: docsync does not scan this file (is it ignored by git?), so it will not keep this block in sync');
+    return;
+  }
+  const o = res.occurrence;
+  if (!o || o.status === 'ok') return;
+  if (o.block.mode === 'derived') {
+    console.log(`next: reword the text between the markers to suit ${o.block.file}, then run "docsync accept ${unit} ${o.key}"`);
+  } else {
+    console.log(`note: this copy differs from the source; "docsync sync" will replace it with the source text`);
+  }
+}
+
+function printDupes(groups: DupeGroup[]): void {
+  if (!groups.length) {
+    console.log('no repeated passages outside docsync markers');
+    return;
+  }
+  for (const g of groups) {
+    const first = g.preview.split('\n')[0];
+    console.log(`${g.lines} line(s) repeated: ${first.length > 70 ? first.slice(0, 67) + '...' : first}`);
+    for (const s of g.spans) console.log(`    ${s.file}:${s.startLine}-${s.endLine}`);
+  }
+  console.log(`\n${groups.length} repeated passage(s). Link one with "docsync mark <unit> <file>:<start>-<end> --source",`);
+  console.log('then the others with "docsync mark <unit> <file>:<start>-<end>" (or leave them if the repetition is meant).');
+}
+
 /** Old/new lines of a planned change, for strict review. */
 function printDiff(a: Action): void {
   for (const l of a.before.split('\n')) console.log(`      - ${l}`);
@@ -158,7 +218,7 @@ function openFile(path: string): void {
 function main(argv: string[]): number | 'keep-alive' {
   const args: string[] = [];
   const flags = new Map<string, string | true>();
-  const valued = new Set(['root', 'format', 'trust', 'out', 'limit', 'arrows', 'layout']);
+  const valued = new Set(['root', 'format', 'trust', 'out', 'limit', 'arrows', 'layout', 'mode', 'comment', 'min-lines', 'min-chars']);
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a.startsWith('--') && valued.has(a.slice(2))) flags.set(a.slice(2), argv[++i] ?? '');
@@ -183,20 +243,72 @@ function main(argv: string[]): number | 'keep-alive' {
       const done = initProject(root, {
         trust: trust ?? 'balanced',
         hook: flags.has('hook'),
-        agents: flags.has('agents'),
+        // On by default: most docs are now written with an AI agent. "--agents" is still accepted.
+        agents: !flags.has('no-agents'),
         force: flags.has('force'),
       });
       console.log(`docsync initialised in ${root}`);
       for (const d of done) console.log(`  ${d}`);
-      console.log('\nNext: wrap shared content in markers (see "docsync help"), then run "docsync sync".');
+      console.log('\nNext: link shared content with "docsync mark <unit> <file>:<start>-<end> --source" and');
+      console.log('"docsync insert", then run "docsync sync". "docsync dupes" finds passages already repeated.');
+      if (!flags.has('no-agents')) console.log('AI agents in this project are told how to do this; "docsync guide" shows what they read.');
       return 0;
     }
     case 'agents': {
       // Add or refresh only the AI agent instructions in an already initialised project.
-      const targets = ['CLAUDE.md', 'AGENTS.md'].filter((f) => existsSync(resolve(root, f)));
-      for (const f of targets.length ? targets : ['CLAUDE.md']) {
-        console.log(`${writeAgentSection(resolve(root, f))} docsync section in ${f}`);
+      for (const d of writeAgentInstructions(root)) console.log(d);
+      return 0;
+    }
+    case 'guide': {
+      process.stdout.write(GUIDE);
+      return 0;
+    }
+    case 'show': {
+      const [unit] = rest;
+      if (!unit) throw new Error('usage: docsync show <unit>');
+      const u = check(root, trust).units.find((x) => x.unit === unit);
+      if (!u) throw new Error(`unit "${unit}" not found (docsync list shows the units)`);
+      if (str('format') === 'json') {
+        console.log(JSON.stringify(unitJson(u, true), null, 2));
+        return 0;
       }
+      console.log(`${u.unit}  [${u.trust}]`);
+      for (const e of u.errors) console.log(`  error    ${e}`);
+      if (u.source) console.log(`  source   ${where(u.source)}`);
+      for (const o of u.occurrences) console.log(`  ${o.block.mode.padEnd(8)} ${where(o.block)}  ${LABEL[o.status]}`);
+      if (u.source) {
+        console.log('');
+        console.log(u.source.content);
+      }
+      return 0;
+    }
+    case 'insert':
+    case 'mark': {
+      const [unit, spec] = rest;
+      if (!unit || !spec) {
+        throw new Error(cmd === 'insert' ? 'usage: docsync insert <unit> <file>[:line]' : 'usage: docsync mark <unit> <file>:<start>-<end>');
+      }
+      const modeFlag = str('mode');
+      if (modeFlag !== undefined && modeFlag !== 'exact' && modeFlag !== 'derived') throw new Error('--mode must be exact or derived');
+      const comment = str('comment');
+      if (comment !== undefined && !COMMENT_STYLES.includes(comment as CommentStyle)) {
+        throw new Error(`--comment must be one of ${COMMENT_STYLES.join(' ')}`);
+      }
+      const opts = { mode: modeFlag as 'exact' | 'derived' | undefined, comment: comment as CommentStyle | undefined };
+      const res = cmd === 'insert' ? insert(root, unit, spec, opts) : mark(root, unit, spec, { ...opts, source: flags.has('source') });
+      printAuthor(cmd, unit, res);
+      return 0;
+    }
+    case 'dupes': {
+      const num = (k: string) => {
+        const v = str(k);
+        if (v === undefined) return undefined;
+        if (!/^\d+$/.test(v)) throw new Error(`--${k} must be a number`);
+        return Number(v);
+      };
+      const groups = findDupes(root, { minLines: num('min-lines'), minChars: num('min-chars'), files: rest.length ? rest : undefined });
+      if (str('format') === 'json') console.log(JSON.stringify(groups, null, 2));
+      else printDupes(groups);
       return 0;
     }
     case 'check': {
@@ -335,6 +447,10 @@ function main(argv: string[]): number | 'keep-alive' {
     }
     case 'list': {
       const r = check(root, trust);
+      if (str('format') === 'json') {
+        console.log(JSON.stringify(r.units.map((u) => unitJson(u, false)), null, 2));
+        return 0;
+      }
       for (const u of r.units) {
         console.log(`${u.unit}  [${u.trust}]`);
         if (u.source) console.log(`    source   ${where(u.source)}`);

@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { CONFIG_PATH, writeConfig, type Trust } from './config.js';
+import { SKILL, SKILL_PATH } from './guide.js';
 import { installHook } from './hook.js';
 
 function gitTopLevel(dir: string): string | undefined {
@@ -43,14 +44,18 @@ export const AGENT_SECTION = `${AGENT_BEGIN}
 
 This project keeps duplicated documentation in sync with docsync. A block between a
 \`docsync:unit=<id>\` marker and its \`/docsync\` marker (in Markdown or in a code comment)
-is a linked copy of the same content as every other block with that unit id.
+is a linked copy of every other block with that unit id; the one marked \`source\` is the original.
 
-- Change the block marked \`source\`, not a copy, then run \`docsync sync\` to update the copies.
+- Editing: change the \`source\` block, never a copy, then run \`docsync sync\`.
+  \`docsync show <unit>\` tells you where the source is.
+- Writing: before writing install steps, requirements, config, environment variables, CLI or
+  API usage, run \`docsync list\`. Reuse an existing unit with \`docsync insert <unit> <file>:<line>\`
+  instead of retyping it. Content you put in two places becomes a unit
+  (\`docsync mark <unit> <file>:<start>-<end> --source\`).
 - Do not remove, rename or move markers unless asked to.
-- A \`mode=derived\` copy is reworded on purpose: after editing it to match the source, run
-  \`docsync accept <unit> <file>\`.
-- Before finishing a task that touched docs or commented code, run \`docsync check\`; it must exit 0.
-- \`docsync list\` shows where each unit lives; \`docsync graph --format mermaid\` shows how files are linked.
+- Before finishing a task that touched docs or comments: run \`docsync dupes <changed files>\`,
+  then \`docsync check\`, which must exit 0.
+- Full rules (which copy is the source, exact or derived, unit names): run \`docsync guide\`.
 ${AGENT_END}
 `;
 
@@ -73,9 +78,30 @@ export function writeAgentSection(path: string): 'created' | 'updated' | 'added'
   return 'added';
 }
 
+/**
+ * Write the AI agent instructions: the docsync section in CLAUDE.md and/or AGENTS.md
+ * (CLAUDE.md is created when neither exists) and, for Claude Code projects, the docsync
+ * skill with the full writing guide.
+ */
+export function writeAgentInstructions(root: string): string[] {
+  const done: string[] = [];
+  const existing = ['CLAUDE.md', 'AGENTS.md'].filter((f) => existsSync(join(root, f)));
+  const targets = existing.length ? existing : ['CLAUDE.md'];
+  for (const f of targets) done.push(`${writeAgentSection(join(root, f))} docsync section in ${f}`);
+  if (targets.includes('CLAUDE.md') || existsSync(join(root, '.claude'))) {
+    const p = join(root, SKILL_PATH);
+    const had = existsSync(p);
+    mkdirSync(dirname(p), { recursive: true });
+    writeFileSync(p, SKILL);
+    done.push(`${had ? 'updated' : 'created'} Claude Code skill ${SKILL_PATH}`);
+  }
+  return done;
+}
+
 export interface InitOptions {
   trust: Trust;
   hook?: boolean;
+  /** Write the AI agent instructions (default true). */
   agents?: boolean;
   force?: boolean;
 }
@@ -97,11 +123,6 @@ export function initProject(root: string, opts: InitOptions): string[] {
     if (!gitTopLevel(root)) throw new Error('--hook needs a git repository');
     done.push(`installed git pre-commit hook ${installHook(root, opts.force)}`);
   }
-  if (opts.agents) {
-    const targets = ['CLAUDE.md', 'AGENTS.md'].filter((f) => existsSync(join(root, f)));
-    for (const f of targets.length ? targets : ['CLAUDE.md']) {
-      done.push(`${writeAgentSection(join(root, f))} docsync section in ${f}`);
-    }
-  }
+  if (opts.agents !== false) done.push(...writeAgentInstructions(root));
   return done;
 }

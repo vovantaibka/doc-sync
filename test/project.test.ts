@@ -37,7 +37,7 @@ describe('project setup', () => {
     const root = tmp();
     execFileSync('git', ['init', '-q'], { cwd: root });
     writeFileSync(join(root, 'AGENTS.md'), '# Agents\n\nExisting text.\n');
-    const done = initProject(root, { trust: 'strict', hook: true, agents: true });
+    const done = initProject(root, { trust: 'strict', hook: true });
     assert.equal(done.length, 4);
     assert.match(readFileSync(join(root, '.docsync/config.json'), 'utf8'), /"trust": "strict"/);
     assert.match(readFileSync(join(root, '.docsync/.gitignore'), 'utf8'), /graph\.html/);
@@ -46,6 +46,19 @@ describe('project setup', () => {
     assert.match(agents, /^# Agents\n\nExisting text\.\n\n<!-- BEGIN docsync instructions -->/);
     assert.equal(existsSync(join(root, 'CLAUDE.md')), false, 'uses the existing AGENTS.md instead of creating CLAUDE.md');
     assert.throws(() => initProject(root, { trust: 'auto' }), /already exists/);
+  });
+
+  it('init installs the AI agent instructions by default, and skips them with agents: false', () => {
+    const root = tmp();
+    const done = initProject(root, { trust: 'balanced' });
+    assert.ok(done.includes('created docsync section in CLAUDE.md'));
+    assert.ok(done.includes('created Claude Code skill .claude/skills/docsync/SKILL.md'));
+    assert.ok(existsSync(join(root, '.claude/skills/docsync/SKILL.md')));
+
+    const bare = tmp();
+    assert.equal(initProject(bare, { trust: 'balanced', agents: false }).length, 2);
+    assert.equal(existsSync(join(bare, 'CLAUDE.md')), false);
+    assert.equal(existsSync(join(bare, '.claude')), false);
   });
 
   it('the agent section is idempotent and is not mistaken for markers', () => {
