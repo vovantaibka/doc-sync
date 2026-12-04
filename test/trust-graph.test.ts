@@ -10,7 +10,7 @@ import { writeConfig } from '../src/config.js';
 import { buildGraph, toHtml, toMermaid } from '../src/graph.js';
 import { readHistory } from '../src/history.js';
 import { installHook, runHook } from '../src/hook.js';
-import { check, sync } from '../src/sync.js';
+import { accept, check, sync } from '../src/sync.js';
 
 const dirs: string[] = [];
 // Keep rewriter approvals of this test run away from the real ~/.docsync.
@@ -120,6 +120,32 @@ describe('trust: auto', () => {
     const last = readHistory(root).at(-1)!;
     assert.equal(last.action, 'source-wins');
     assert.equal(last.before, 'Requires Node.js 18 or newer.');
+  });
+
+  it('gives the rewriter the source a copy was last in line with, even after later syncs', () => {
+    const root = project({
+      'docs/a.md': SRC('18'),
+      'README.md': block('unit=node', 'Requires Node.js 18 or newer.'),
+      'CONTRIBUTING.md': block('unit=node mode=derived', 'Cần Node 18+.'),
+      // Echoes the previous source it was given, so the test can see it.
+      'rewrite.mjs': "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{process.stdout.write('prev: '+JSON.parse(s).previousSource);});\n",
+    });
+    writeConfig(root, { trust: 'balanced' });
+    sync(root);
+    accept(root, 'node', 'CONTRIBUTING.md');
+    // Two source changes while the derived copy waits for a person: the lock moves on twice.
+    write(root, 'docs/a.md', SRC('20'));
+    sync(root);
+    write(root, 'docs/a.md', SRC('22'));
+    sync(root);
+    const lock = JSON.parse(readFileSync(join(root, '.docsync/lock.json'), 'utf8'));
+    assert.deepEqual(Object.values(lock.units.node.sourceTexts), ['Requires Node.js 18 or newer.'], 'only texts a copy still refers to');
+
+    writeConfig(root, { trust: 'auto', rewriter: { command: 'node rewrite.mjs' } });
+    approveRewriter(root, 'node rewrite.mjs');
+    sync(root);
+    assert.match(readFileSync(join(root, 'CONTRIBUTING.md'), 'utf8'), /prev: Requires Node\.js 18 or newer\./);
+    assert.equal(JSON.parse(readFileSync(join(root, '.docsync/lock.json'), 'utf8')).units.node.sourceTexts, undefined, 'pruned');
   });
 
   it('rewrites derived copies through the configured rewriter', () => {

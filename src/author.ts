@@ -171,6 +171,8 @@ function result(root: string, unit: string, file: string, startLine: number): Au
     const lock = readLock(root);
     const rec = (lock.units[unit] ??= { source: keyOf(u.source), sourceHash: u.sourceHash!, sourceText: u.source.content, occurrences: {} });
     rec.occurrences[occurrence.key] = { hash: hash(occurrence.block.content), syncedWith: u.sourceHash! };
+    // Keep the text this copy is synced with, even if the lock's current source is another one.
+    if (rec.sourceHash !== u.sourceHash) rec.sourceTexts = { ...(rec.sourceTexts ?? {}), [u.sourceHash!]: u.source.content };
     writeLock(root, lock);
   }
   return { block: block ?? ({ unit, file, startLine } as Block), occurrence, invisible: !block };

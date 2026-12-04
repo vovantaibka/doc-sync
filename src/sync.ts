@@ -5,7 +5,7 @@ import { analyze, keyOf, type OccReport, type Report, type UnitReport } from './
 import { readConfig, type Config, type Trust } from './config.js';
 import { generatedSources } from './generate.js';
 import { appendHistory, type HistoryAction } from './history.js';
-import { readLock, writeLock, type OccRecord, type UnitRecord } from './lock.js';
+import { readLock, setSource, sourceTextOf, writeLock, type OccRecord, type UnitRecord } from './lock.js';
 import { render, unsafeContent, type Block } from './parse.js';
 import { runRewriter } from './rewriter.js';
 import { scan } from './scan.js';
@@ -212,7 +212,8 @@ export function sync(root: string, opts: SyncOptions = {}): SyncResult {
           unit: u.unit,
           file: a.block.file,
           line: a.block.startLine,
-          previousSource: prev?.sourceText,
+          // The source this copy was last in line with, which may be older than the last sync.
+          previousSource: sourceTextOf(prev, prev?.occurrences[keyOf(a.block)]?.syncedWith) ?? prev?.sourceText,
           source: plan.target,
           copy: a.block.content,
         });
@@ -232,7 +233,15 @@ export function sync(root: string, opts: SyncOptions = {}): SyncResult {
       edits.push({ block: a.block, content: a.after! });
       applied.push(a);
     }
-    lock.units[u.unit] = { source: keyOf(u.source), sourceHash: targetHash, sourceText: plan.target, occurrences: plan.records };
+    const rec: UnitRecord = {
+      source: keyOf(u.source),
+      sourceHash: prev?.sourceHash ?? targetHash,
+      sourceText: prev?.sourceText,
+      sourceTexts: prev?.sourceTexts,
+      occurrences: plan.records,
+    };
+    setSource(rec, targetHash, plan.target);
+    lock.units[u.unit] = rec;
   }
 
   let prunedOrphans = 0;
@@ -298,9 +307,8 @@ export function accept(root: string, unit: string, spec?: string): OccReport[] {
   const lock = readLock(root);
   const rec = (lock.units[unit] ??= { source: keyOf(u.source!), sourceHash: u.sourceHash!, occurrences: {} });
   rec.source = keyOf(u.source!);
-  rec.sourceHash = u.sourceHash!;
-  rec.sourceText = u.source!.content;
   for (const o of picked) rec.occurrences[o.key] = { hash: hash(o.block.content), syncedWith: u.sourceHash! };
+  setSource(rec, u.sourceHash!, u.source!.content);
   writeLock(root, lock);
   appendHistory(
     root,

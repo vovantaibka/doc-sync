@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { isCommandApproved } from './approval.js';
 import type { Config } from './config.js';
-import type { Lock } from './lock.js';
+import { syncedSourceText, type Lock } from './lock.js';
 import { normalize } from './util.js';
 
 /** The source of a unit whose text is the output of a command. */
@@ -39,8 +39,8 @@ export function runCommand(root: string, command: string, timeoutMs = 60_000): {
 
 /**
  * Sources of the units that config generates with a command. An approved command runs;
- * one that is not approved on this machine falls back to the output recorded in the lock
- * at the last sync, so copies can still be compared with each other (with a warning).
+ * one that is not approved on this machine falls back to the output the copies were last
+ * brought in line with (recorded in the lock), so they can still be compared (with a warning).
  */
 export function generatedSources(root: string, config: Config, lock: Lock): Map<string, Generated> {
   const out = new Map<string, Generated>();
@@ -52,7 +52,7 @@ export function generatedSources(root: string, config: Config, lock: Lock): Map<
       out.set(unit, r.ok ? { command, content: r.text } : { command, error: `command "${command}" ${r.error}` });
       continue;
     }
-    const recorded = lock.units[unit]?.sourceText;
+    const recorded = syncedSourceText(lock.units[unit]);
     out.set(
       unit,
       recorded !== undefined
