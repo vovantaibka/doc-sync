@@ -17,6 +17,12 @@ export interface RewriterConfig {
   timeoutMs?: number;
 }
 
+/** A place where a value unit's value appears: the first capture group of `pattern` in `file`. */
+export interface ValuePattern {
+  file: string;
+  pattern: string;
+}
+
 export interface UnitConfig {
   trust?: Trust;
   /**
@@ -25,6 +31,8 @@ export interface UnitConfig {
    */
   command?: string;
   timeoutMs?: number;
+  /** A short value (version, port, limit) found by patterns instead of markers. */
+  value?: { source: ValuePattern; uses: ValuePattern[] };
 }
 
 export interface Config {
@@ -50,6 +58,13 @@ export function readConfig(root: string): Config {
     if (u.trust !== undefined && !isTrust(u.trust)) throw new Error(`${CONFIG_PATH}: units.${id}.trust is invalid`);
     if (u.command !== undefined && (typeof u.command !== 'string' || u.command.trim() === '')) {
       throw new Error(`${CONFIG_PATH}: units.${id}.command must be a non-empty string`);
+    }
+    if (u.value !== undefined) {
+      const ok = (p: unknown) => !!p && typeof (p as ValuePattern).file === 'string' && typeof (p as ValuePattern).pattern === 'string';
+      if (!ok(u.value.source) || !Array.isArray(u.value.uses) || !u.value.uses.every(ok)) {
+        throw new Error(`${CONFIG_PATH}: units.${id}.value needs source {file, pattern} and uses [{file, pattern}, ...]`);
+      }
+      if (u.command !== undefined) throw new Error(`${CONFIG_PATH}: units.${id} cannot have both a command and a value`);
     }
     if (u.timeoutMs !== undefined && !(typeof u.timeoutMs === 'number' && u.timeoutMs > 0)) {
       throw new Error(`${CONFIG_PATH}: units.${id}.timeoutMs must be a positive number`);

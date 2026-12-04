@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { keyOf, where, type OccReport, type UnitReport } from './analyze.js';
 import { readLock, writeLock } from './lock.js';
+import { readConfig } from './config.js';
 import { fenceRanges, kindOf, parseFile, type Block, type Mode } from './parse.js';
 import { hasExt } from './scan.js';
 import { check } from './sync.js';
@@ -133,7 +134,14 @@ function shiftLockKeys(root: string, unit: string, file: string, fromIndex: numb
   writeLock(root, lock);
 }
 
+function noValueUnit(root: string, unit: string): void {
+  if (readConfig(root).units?.[unit]?.value) {
+    throw new Error(`"${unit}" is a value unit: add the place to units.${unit}.value.uses in .docsync/config.json instead of markers`);
+  }
+}
+
 function healthyUnit(root: string, unit: string): UnitReport {
+  noValueUnit(root, unit);
   const u = check(root).units.find((x) => x.unit === unit);
   if (!u) throw new Error(`unit "${unit}" not found (docsync list shows the units)`);
   if (!u.source || u.errors.length) throw new Error(`unit "${unit}": ${u.errors.join('; ')}`);
@@ -222,6 +230,7 @@ export interface MarkOptions {
  */
 export function mark(root: string, unit: string, spec: string, opts: MarkOptions = {}): AuthorResult {
   if (!/^[A-Za-z0-9._-]+$/.test(unit)) throw new Error(`invalid unit id "${unit}" (allowed: letters, digits, . _ -)`);
+  noValueUnit(root, unit);
   const { file, line, end } = parseLocation(spec);
   if (line === undefined) throw new Error('give the lines to wrap as file:start-end (or file:line for one line)');
   const last = end ?? line;

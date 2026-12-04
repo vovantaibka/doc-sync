@@ -5,17 +5,28 @@ import { analyze, keyOf, type OccReport, type Report, type UnitReport } from './
 import { readConfig, type Config, type Trust } from './config.js';
 import { generatedSources } from './generate.js';
 import { appendHistory, type HistoryAction } from './history.js';
-import { readLock, setSource, sourceTextOf, writeLock, type OccRecord, type UnitRecord } from './lock.js';
+import { readLock, setSource, sourceTextOf, writeLock, type Lock, type OccRecord, type UnitRecord } from './lock.js';
 import { render, unsafeContent, type Block } from './parse.js';
 import { runRewriter } from './rewriter.js';
 import { scan } from './scan.js';
+import { scanValues } from './values.js';
 import { hash } from './util.js';
 
-export function check(root: string, cliTrust?: Trust): Report {
+/** Everything docsync compares: marker blocks, value occurrences and generated sources. */
+function analyzeProject(root: string, config: Config, lock: Lock, cliTrust?: Trust): Report {
   const { blocks, errors } = scan(root);
-  const config = readConfig(root);
-  const lock = readLock(root);
-  return analyze(blocks, errors, lock, config, cliTrust, generatedSources(root, config, lock));
+  const values = scanValues(root, config);
+  for (const b of blocks) {
+    if (values.units.has(b.unit)) {
+      errors.push({ file: b.file, line: b.startLine, message: `"${b.unit}" is a value unit (.docsync/config.json), so it takes no markers` });
+    }
+  }
+  const all = [...blocks.filter((b) => !values.units.has(b.unit)), ...values.blocks];
+  return analyze(all, [...errors, ...values.errors], lock, config, cliTrust, generatedSources(root, config, lock));
+}
+
+export function check(root: string, cliTrust?: Trust): Report {
+  return analyzeProject(root, readConfig(root), readLock(root), cliTrust);
 }
 
 interface Edit {
@@ -23,7 +34,10 @@ interface Edit {
   content: string;
 }
 
-/** Replace the lines between each block's markers. Edits are applied bottom-up per file. */
+/**
+ * Replace the lines between each block's markers, and values in place. Values are one line
+ * long, so writing them first (right to left) keeps every block's line numbers valid.
+ */
 function applyEdits(root: string, edits: Edit[]): string[] {
   const byFile = new Map<string, Edit[]>();
   for (const e of edits) byFile.set(e.block.file, [...(byFile.get(e.block.file) ?? []), e]);
@@ -31,8 +45,12 @@ function applyEdits(root: string, edits: Edit[]): string[] {
     const path = join(root, file);
     const text = readFileSync(path, 'utf8');
     const eol = text.includes('\r\n') ? '\r\n' : '\n';
-    const lines = text.replace(/\r\n/g, '\n').split('\n');
-    for (const e of list.sort((a, b) => b.block.startLine - a.block.startLine)) {
+    let lf = text.replace(/\r\n/g, '\n');
+    for (const e of list.filter((x) => x.block.span).sort((a, b) => b.block.span!.start - a.block.span!.start)) {
+      lf = lf.slice(0, e.block.span!.start) + e.content + lf.slice(e.block.span!.end);
+    }
+    const lines = lf.split('\n');
+    for (const e of list.filter((x) => !x.block.span).sort((a, b) => b.block.startLine - a.block.startLine)) {
       const { startLine, endLine } = e.block;
       lines.splice(startLine, endLine - startLine - 1, ...render(e.content, e.block));
     }
@@ -185,9 +203,8 @@ function planUnit(
 
 export function sync(root: string, opts: SyncOptions = {}): SyncResult {
   const config = readConfig(root);
-  const { blocks, errors } = scan(root);
   const lock = readLock(root);
-  const report = analyze(blocks, errors, lock, config, opts.trust, generatedSources(root, config, lock));
+  const report = analyzeProject(root, config, lock, opts.trust);
   const applied: Action[] = [];
   const pending: Action[] = [];
   const needsAttention: Attention[] = [];

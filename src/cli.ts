@@ -68,6 +68,12 @@ Trust levels:
 Markers:
   Markdown:  <!-- docsync:unit=install source trust=strict -->  ...  <!-- /docsync -->
   Code:      // docsync:unit=install mode=derived               ...  // /docsync
+
+Units in .docsync/config.json (no markers):
+  "units": {"<id>": {"command": "..."}}   the source is what the command prints
+  "units": {"<id>": {"value": {"source": {"file", "pattern"}, "uses": [{"file", "pattern"}]}}}
+                                          one value (a version, a port) inside different sentences
+                                          and files: the pattern's first capture group
 `;
 
 const LABEL: Record<string, string> = {

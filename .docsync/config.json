@@ -1,6 +1,18 @@
 {
   "trust": "balanced",
   "units": {
-    "cli-help": { "command": "node scripts/help.mjs" }
+    "cli-help": {
+      "command": "node scripts/help.mjs"
+    },
+    "node-min": {
+      "value": {
+        "source": { "file": "package.json", "pattern": "\"node\": \">=(\\d+)\"" },
+        "uses": [
+          { "file": "README.md", "pattern": "\\*\\*Node\\.js (\\d+) trở lên\\*\\*" },
+          { "file": "README.md", "pattern": "trên Ubuntu \\(Node (\\d+), " },
+          { "file": ".github/workflows/test.yml", "pattern": "include:\\s*- \\{ os: [\\w-]+, node: (\\d+) \\}" }
+        ]
+      }
+    }
   }
 }

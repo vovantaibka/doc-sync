@@ -76,6 +76,13 @@ change to one fact touches only what depends on it.
 - To document something the code already prints (\`--help\`, a schema, a list of options), prefer
   a generated unit over a hand-written copy: ask the user before adding a command to the config,
   since every machine has to approve it.
+- Some units are values: one fact (a version, a port, a limit) that \`.docsync/config.json\` finds
+  with a regular expression in each file, often in package.json or CI files. Change the value
+  only in its source file (\`docsync show <unit>\` names it) and run \`docsync sync\`. When you write
+  a new sentence that states such a value, add it to \`units.<id>.value.uses\` with a pattern whose
+  first capture group is the value, e.g. \`{"file": "docs/setup.md", "pattern": "Node\\\\.js (\\\\d+)"}\`.
+  If \`docsync check\` says a pattern "matches nothing", a sentence was reworded: update the
+  pattern to the new wording rather than deleting the use.
 
 ## Before you finish
 

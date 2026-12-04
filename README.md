@@ -219,6 +219,32 @@ Mọi marker của unit đó đều là bản sao. Không marker nào được �
 - **docsync không ghi vào source**: bản sao bị sửa tay được báo là "change what that command prints". Ở mức `auto`, bản sao đó bị trả về output của lệnh, và `promote` bị từ chối.
 - Lệnh chạy ở thư mục gốc của dự án, qua shell của hệ điều hành, với `NO_COLOR=1`. Mã màu ANSI được bỏ đi. Lệnh phải exit 0 và in ra ít nhất một dòng. Lệnh chạy ở mỗi `check` và `sync` (kể cả trong hook), nên hãy chọn lệnh nhanh, và lệnh phải phản ánh code hiện tại: nếu lệnh đọc từ `dist/` thì phải build trước.
 
+## Unit giá trị
+
+Loại lệch phổ biến nhất không nằm ở cả một đoạn văn, mà ở một sự thật nhỏ được nhắc lại trong nhiều câu khác nhau. Ví dụ phiên bản Node tối thiểu xuất hiện ở `engines` trong `package.json`, trong câu "Cần Node.js 20 trở lên" của README và trong ma trận CI. Không đặt marker được vào JSON, và marker cũng không nằm gọn giữa một câu. Vì vậy, unit giá trị xác định từng chỗ bằng một regular expression, và capture group đầu tiên chính là giá trị:
+
+```json
+{
+  "units": {
+    "node-min": {
+      "value": {
+        "source": { "file": "package.json", "pattern": "\"node\": \">=(\\d+)\"" },
+        "uses": [
+          { "file": "README.md", "pattern": "Node\\.js (\\d+) trở lên" },
+          { "file": ".github/workflows/test.yml", "pattern": "include:\\s*- \\{ os: [\\w-]+, node: (\\d+) \\}" }
+        ]
+      }
+    }
+  }
+}
+```
+
+- Pattern của `source` phải khớp đúng một chỗ. Mỗi chỗ một pattern trong `uses` khớp là một bản sao: một pattern có thể khớp nhiều chỗ trong file, và mỗi chỗ đều là một bản sao.
+- Các bản sao dùng chung cơ chế với unit thường: lock, mức trust, STALE/DIVERGED/CONFLICT, history và `promote`. Riêng `accept`, `insert` và `mark` không áp dụng cho unit giá trị. Khi `sync` ghi, docsync chỉ thay đúng phần giá trị và giữ nguyên câu văn xung quanh.
+- Trước khi ghi, docsync chạy lại pattern trên nội dung mới. Nếu giá trị mới không còn khớp (ví dụ `22.1` trong khi pattern chỉ nhận `(\d+)`), docsync không ghi gì mà báo "need a person".
+- Nếu một pattern không còn khớp chỗ nào, `check` báo lỗi "was the sentence reworded?". Một câu bị viết lại vì thế không thể lặng lẽ thoát khỏi việc kiểm tra. Khi đó hãy sửa pattern theo câu mới.
+- Pattern là regular expression của JavaScript, chạy trên toàn bộ file, kể cả qua nhiều dòng. Viết pattern sát với câu văn để không khớp nhầm, ví dụ chỉ khớp dòng đầu tiên của ma trận CI như ở trên.
+
 ## Lệnh
 
 <!-- docsync:unit=cli-help mode=derived -->
@@ -242,6 +268,8 @@ docsync insert <unit> <file>[:line] [--mode derived] [--comment //|#|--|/*]
 docsync mark <unit> <file>:<start>-<end> [--source] [--mode derived]
 docsync dupes [file...] [--min-lines n] [--min-chars n] [--format text|json]
 ```
+
+Ngoài marker, `.docsync/config.json` khai báo được hai loại unit: `"command"` (source là output của một lệnh, xem [Unit sinh từ lệnh](#unit-sinh-từ-lệnh)) và `"value"` (một giá trị nằm trong nhiều câu và nhiều file, xem [Unit giá trị](#unit-giá-trị)).
 <!-- /docsync -->
 
 ## Visualize quan hệ giữa các tài liệu
