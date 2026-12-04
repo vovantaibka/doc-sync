@@ -2,6 +2,20 @@
   "name": "docsync",
   "version": "0.1.0",
   "description": "Keep duplicated documentation (Markdown and code comments) in sync.",
+  "keywords": [
+    "documentation",
+    "docs",
+    "sync",
+    "markdown",
+    "comments",
+    "consistency",
+    "cli",
+    "ai-agents"
+  ],
+  "homepage": "https://github.com/vovantaibka/doc-sync#readme",
+  "bugs": {
+    "url": "https://github.com/vovantaibka/doc-sync/issues"
+  },
   "type": "module",
   "bin": {
     "docsync": "dist/src/cli.js"
@@ -13,7 +27,8 @@
   "scripts": {
     "build": "tsc -p .",
     "test": "tsc -p . && node --test dist/test/*.test.js",
-    "prepack": "tsc -p ."
+    "prepack": "tsc -p .",
+    "prepublishOnly": "npm test"
   },
   "repository": {
     "type": "git",
