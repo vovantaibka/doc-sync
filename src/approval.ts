@@ -24,7 +24,8 @@ export function approvalsPath(): string {
 function projectKey(root: string): string {
   let p = resolve(root);
   try {
-    p = realpathSync(p);
+    // native: also expands Windows 8.3 short names (RUNNER~1), so one project has one key.
+    p = realpathSync.native(p);
   } catch {
     // keep the resolved path
   }

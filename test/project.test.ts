@@ -12,11 +12,11 @@ afterEach(() => {
   while (dirs.length) rmSync(dirs.pop()!, { recursive: true, force: true });
 });
 const tmp = () => {
-  const d = realpathSync(mkdtempSync(join(tmpdir(), 'docsync-')));
+  const d = realpathSync.native(mkdtempSync(join(tmpdir(), 'docsync-')));
   dirs.push(d);
   return d;
 };
-const same = (a: string, b: string) => assert.equal(realpathSync(a).toLowerCase(), realpathSync(b).toLowerCase());
+const same = (a: string, b: string) => assert.equal(realpathSync.native(a).toLowerCase(), realpathSync.native(b).toLowerCase());
 
 describe('project setup', () => {
   it('finds the nearest folder with .docsync from a subfolder', () => {
@@ -52,7 +52,7 @@ describe('project setup', () => {
       const inner = join(home, 'work/notes');
       mkdirSync(join(inner, '.docsync'), { recursive: true }); // empty: not a project either
       const r = findRoot(inner);
-      assert.notEqual(realpathSync(r).toLowerCase(), realpathSync(home).toLowerCase());
+      assert.notEqual(realpathSync.native(r).toLowerCase(), realpathSync.native(home).toLowerCase());
       same(r, inner);
     } finally {
       if (saved === undefined) delete process.env.DOCSYNC_HOME;
