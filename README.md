@@ -280,3 +280,19 @@ npm test
 ```
 
 Trên Windows, `npm test` cần Node 22 trở lên, vì `cmd.exe` không tự mở rộng `*.test.js` mà phải để Node làm việc đó. CI ([.github/workflows/test.yml](.github/workflows/test.yml)) chạy test trên Ubuntu (Node 20, 22), Windows và macOS (Node 22).
+
+Repo này dùng chính docsync cho tài liệu của mình. Có hai unit:
+
+- `build-install`: các lệnh build và cài đặt, dùng chung cho phần Ubuntu và phần macOS.
+- `cli-help`: source là output của [scripts/help.mjs](scripts/help.mjs), tức `docsync help`. Mục [Lệnh](#lệnh) là bản tiếng Việt của unit này (`mode=derived`). Script tự build lại `dist/` khi có file trong `src/` mới hơn bản build, nên không bao giờ so tài liệu với HELP cũ.
+
+Sau khi clone, bật kiểm tra trên máy của bạn:
+
+```sh
+npm install && npm run build
+node dist/src/cli.js commands     # đọc lệnh trước khi duyệt
+node dist/src/cli.js commands allow
+node dist/src/cli.js hook install
+```
+
+Từ đó, sửa HELP mà không sửa mục "Lệnh" thì commit bị chặn. Khi đó, viết lại mục "Lệnh" cho khớp rồi chạy `docsync accept cli-help README.md`. CI cũng chạy `docsync check --trust strict` sau khi test.

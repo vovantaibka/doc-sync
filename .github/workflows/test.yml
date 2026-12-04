@@ -5,7 +5,7 @@ on:
     branches: [main]
   pull_request:
 
-# Read-only token: this workflow only builds and runs the tests.
+# Read-only token: this workflow only builds, runs the tests and checks the docs.
 permissions:
   contents: read
 
@@ -31,4 +31,9 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      # docsync on its own docs: README's command list follows "docsync help", shared
+      # install steps stay identical. Approving here is explicit: CI runs only the
+      # command reviewed in .docsync/config.json (scripts/help.mjs).
+      - run: node dist/src/cli.js commands allow
+      - run: node dist/src/cli.js check --format github --trust strict
       - run: npm audit --audit-level=high

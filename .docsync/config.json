@@ -1,6 +1,6 @@
 {
   "trust": "balanced",
   "units": {
-    "cli-help": { "command": "node dist/src/cli.js help" }
+    "cli-help": { "command": "node scripts/help.mjs" }
   }
 }
